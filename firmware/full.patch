@@ -1,0 +1,205 @@
+diff --git a/applications/services/bt/bt_cli.c b/applications/services/bt/bt_cli.c
+index d81bc05..9f56d57 100644
+--- a/applications/services/bt/bt_cli.c
++++ b/applications/services/bt/bt_cli.c
+@@ -9,6 +9,44 @@
+ #include "bt_settings.h"
+ #include "bt_service/bt.h"
+ #include <profiles/serial_profile.h>
++#include <fc_scan.h>
++#include <gap.h>
++
++static void fc_discover(PipeSide* pipe) {
++    if(furi_hal_bt_get_radio_stack() != FuriHalBtStackFull ||
++       gap_get_state() == GapStateUninitialized) {
++        printf("Full BLE and initialized GAP required\r\n");
++        return;
++    }
++    if(gap_get_state() == GapStateConnected) {
++        printf("Disconnect the phone first\r\n");
++        return;
++    }
++
++    Bt* bt = furi_record_open(RECORD_BT);
++    bt_disconnect(bt);
++    FcScan scan = fc_scan_snapshot(true);
++    // Active general discovery, 50 ms interval, 25 ms window, duplicate filtering.
++    uint8_t start = aci_gap_start_general_discovery_proc(80, 40, 1, 1);
++    printf("Discovery start=0x%02X (Ctrl+C to cancel)\r\n", start);
++    if(start == BLE_STATUS_SUCCESS) {
++        // ST normally stops after 10.24 seconds. Bound the wait even on lost events.
++        for(unsigned i = 0; i < 120; i++) {
++            furi_delay_ms(100);
++            scan = fc_scan_snapshot(false);
++            if(scan.complete || cli_is_pipe_broken_or_is_etx_next_char(pipe)) break;
++        }
++        if(!scan.complete) {
++            uint8_t stop = aci_gap_terminate_gap_proc(GAP_GENERAL_DISCOVERY_PROC);
++            printf("Cancelled or timed out, stop=0x%02X\r\n", stop);
++        }
++        printf("Complete=%u status=0x%02X reports=%lu HID=%lu\r\n",
++               scan.complete, scan.status, scan.reports, scan.hid);
++    }
++    bool restored = bt_profile_restore_default(bt);
++    printf("Default profile restored=%u\r\n", restored);
++    furi_record_close(RECORD_BT);
++}
+
+ static void bt_cli_command_hci_info(PipeSide* pipe, FuriString* args, void* context) {
+     UNUSED(pipe);
+@@ -171,6 +209,7 @@ static void bt_cli_print_usage(void) {
+     printf("Usage:\r\n");
+     printf("bt <cmd> <args>\r\n");
+     printf("Cmd list:\r\n");
++    printf("\tfc_scan\t - FlipperCast BLE discovery (active, 10 s)\r\n");
+     printf("\thci_info\t - HCI info\r\n");
+     if(furi_hal_rtc_is_flag_set(FuriHalRtcFlagDebug) && furi_hal_bt_is_testing_supported()) {
+         printf("\ttx_carrier <channel:0-39> <power:0-6>\t - start tx carrier test\r\n");
+@@ -195,6 +234,10 @@ static void bt_cli(PipeSide* pipe, FuriString* args, void* context) {
+             bt_cli_print_usage();
+             break;
+         }
++        if(furi_string_cmp_str(cmd, "fc_scan") == 0) {
++            fc_discover(pipe);
++            break;
++        }
+         if(furi_string_cmp_str(cmd, "hci_info") == 0) {
+             bt_cli_command_hci_info(pipe, args, NULL);
+             break;
+diff --git a/scripts/ob.data b/scripts/ob.data
+index 9f6f1d0..cdee8f0 100644
+--- a/scripts/ob.data
++++ b/scripts/ob.data
+@@ -14,15 +14,15 @@ IWDGSTOP:0x1:rw
+ IWDGSW:0x1:rw
+ IPCCDBA:0x0:rw
+ ESE:0x1:r
+-SFSA:0xD7:r
++SFSA:0xCE:r
+ FSD:0x0:r
+ DDS:0x1:r
+ C2OPT:0x1:r
+ NBRSD:0x0:r
+-SNBRSA:0xB:r
++SNBRSA:0xF:r
+ BRSD:0x0:r
+-SBRSA:0x12:r
+-SBRV:0x35C00:r
++SBRSA:0xA:r
++SBRV:0x33800:r
+ PCROP1A_STRT:0x1FF:r
+ PCROP1A_END:0x0:r
+ PCROP_RDP:0x1:rw
+diff --git a/scripts/version.py b/scripts/version.py
+index 98b1b7e..bd69ef2 100755
+--- a/scripts/version.py
++++ b/scripts/version.py
+@@ -3,7 +3,7 @@
+ import json
+ import os
+ import subprocess
+-from datetime import date, datetime
++from datetime import datetime
+
+ from flipper.app import App
+
+@@ -113,11 +113,8 @@ class Main(App):
+     def generate(self):
+         current_info = GitVersion(self.args.sourcedir).get_version_info()
+
+-        build_date = (
+-            date.today()
+-            if current_info["BUILD_DIRTY"]
+-            else current_info["GIT_COMMIT_DATE"]
+-        )
++        # Keep the dirty marker but use the pinned upstream date for this dev build.
++        build_date = current_info["GIT_COMMIT_DATE"]
+
+         current_info.update(
+             {
+diff --git a/targets/f7/ble_glue/app_conf.h b/targets/f7/ble_glue/app_conf.h
+index 9ceb747..daba8ee 100644
+--- a/targets/f7/ble_glue/app_conf.h
++++ b/targets/f7/ble_glue/app_conf.h
+@@ -165,8 +165,8 @@
+  */
+ #define CFG_BLE_OPTIONS                                                                 \
+     (SHCI_C2_BLE_INIT_OPTIONS_LL_HOST | SHCI_C2_BLE_INIT_OPTIONS_WITH_SVC_CHANGE_DESC | \
+-     SHCI_C2_BLE_INIT_OPTIONS_DEVICE_NAME_RO | SHCI_C2_BLE_INIT_OPTIONS_EXT_ADV |       \
+-     SHCI_C2_BLE_INIT_OPTIONS_CS_ALGO2 | SHCI_C2_BLE_INIT_OPTIONS_POWER_CLASS_2_3)
++     SHCI_C2_BLE_INIT_OPTIONS_DEVICE_NAME_RO | SHCI_C2_BLE_INIT_OPTIONS_NO_EXT_ADV |       \
++     SHCI_C2_BLE_INIT_OPTIONS_NO_CS_ALGO2 | SHCI_C2_BLE_INIT_OPTIONS_POWER_CLASS_2_3)
+
+ /**
+  * Queue length of BLE Event
+diff --git a/targets/f7/ble_glue/gap.c b/targets/f7/ble_glue/gap.c
+index 38fc5e4..3bc759b 100644
+--- a/targets/f7/ble_glue/gap.c
++++ b/targets/f7/ble_glue/gap.c
+@@ -1,4 +1,5 @@
+ #include "gap.h"
++#include "fc_scan.h"
+
+ #include "app_common.h"
+ #include <core/mutex.h>
+@@ -30,6 +31,7 @@ typedef struct {
+
+ typedef struct {
+     GapSvc service;
++    FcScan scan;
+     GapConfig* config;
+     GapConnectionParams connection_params;
+     GapState state;
+@@ -53,6 +55,14 @@ typedef enum {
+
+ static Gap* gap = NULL;
+
++FcScan fc_scan_snapshot(bool reset) {
++    furi_check(furi_mutex_acquire(gap->state_mutex, FuriWaitForever) == FuriStatusOk);
++    if(reset) gap->scan = (FcScan){0};
++    FcScan snapshot = gap->scan;
++    furi_check(furi_mutex_release(gap->state_mutex) == FuriStatusOk);
++    return snapshot;
++}
++
+ static void gap_advertise_start(GapState new_state);
+ static int32_t gap_app(void* context);
+
+@@ -151,6 +161,12 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
+     case HCI_LE_META_EVT_CODE:
+         meta_evt = (evt_le_meta_event*)event_pckt->data;
+         switch(meta_evt->subevent) {
++        case HCI_LE_ADVERTISING_REPORT_SUBEVT_CODE:
++            if(event_pckt->plen > 1) {
++                fc_reports(&gap->scan, meta_evt->data, event_pckt->plen - 1);
++            }
++            break;
++
+         case HCI_LE_CONNECTION_UPDATE_COMPLETE_SUBEVT_CODE: {
+             hci_le_connection_update_complete_event_rp0* event =
+                 (hci_le_connection_update_complete_event_rp0*)meta_evt->data;
+@@ -209,6 +225,13 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
+         switch(blue_evt->ecode) {
+             aci_gap_pairing_complete_event_rp0* pairing_complete;
+
++        case ACI_GAP_PROC_COMPLETE_VSEVT_CODE:
++            if(event_pckt->plen >= 5 && blue_evt->data[0] == GAP_GENERAL_DISCOVERY_PROC) {
++                gap->scan.status = blue_evt->data[1];
++                gap->scan.complete = true;
++            }
++            break;
++
+         case ACI_GAP_LIMITED_DISCOVERABLE_VSEVT_CODE:
+             FURI_LOG_I(TAG, "Limited discoverable event");
+             break;
+@@ -357,7 +380,9 @@ static void gap_init_svc(Gap* gap, const GapRootSecurityKeys* root_keys) {
+     // Skip fist symbol AD_TYPE_COMPLETE_LOCAL_NAME
+     char* name = gap->service.adv_name + 1;
+     aci_gap_init(
+-        GAP_PERIPHERAL_ROLE,
++        furi_hal_bt_get_radio_stack() == FuriHalBtStackFull ?
++            (GAP_PERIPHERAL_ROLE | GAP_CENTRAL_ROLE) :
++            GAP_PERIPHERAL_ROLE,
+         0,
+         strlen(name),
+         &gap->service.gap_svc_handle,
