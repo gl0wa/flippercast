@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+void test_store(void);
 static char sent[FC_FRAME];
 bool fc_write(FcClient* client, const char* line, size_t size) {
     (void)client;
@@ -125,6 +126,8 @@ int main(int argc, char** argv) {
     FcJson doc;
     FcPackage pkg = {0};
     assert(fc_parse(&doc, copy, sizeof copy - 1) && fc_package(&doc, &pkg));
+    assert(fc_input(NULL, FcPlayPause) && strstr(sent, "playpause"));
+    test_store();
     transfers();
     puts("wire and transfer tests passed");
     return 0;

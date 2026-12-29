@@ -45,7 +45,8 @@ bool fc_command(FcClient* c, FcCommand command) {
 }
 
 bool fc_input(FcClient* c, FcKey key) {
-    static const char* const keys[] = {"up", "down", "left", "right", "ok", "back"};
+    static const char* const keys[] = {"up",   "down",  "left",      "right", "ok",      "back",
+                                       "play", "pause", "playpause", "next",  "previous"};
     if((unsigned)key >= sizeof keys / sizeof *keys) return false;
     FRAME("{\"v\":1,\"type\":\"input\",\"key\":\"%s\"}\n", keys[key]);
 }

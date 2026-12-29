@@ -1,10 +1,7 @@
 #include "sd.h"
+#include "store.h"
 #include <core/memmgr_heap.h>
 #include <string.h>
-
-#define ROOT "/ext/apps_data/flippercast"
-#define LIBRARY ROOT "/installed"
-#define STAGE ROOT "/install.tmp"
 
 static DialogMessageButton prompt(DialogsApp* dialogs, const char* title, const char* text,
                                   const char* left, const char* ok) {
@@ -60,7 +57,9 @@ static bool read_json(File* file, FcJson* doc, char** data, char* hash) {
 }
 
 static bool open_read(File* file, const char* path) {
-    return storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING);
+    if(storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) return true;
+    storage_file_close(file);
+    return false;
 }
 
 // A release may point only to a sibling basename. The native picker supplies
@@ -78,7 +77,9 @@ static bool inspect(FcSD* sd, FuriString* path, bool install, bool* released) {
         rel = pkg;
         pkg = malloc(sizeof *pkg);
         const char* s = furi_string_get_cstr(path);
-        furi_string_left(path, strrchr(s, '/') + 1 - s);
+        const char* slash = strrchr(s, '/');
+        if(!slash) goto cleanup;
+        furi_string_left(path, slash + 1 - s);
         furi_string_cat_str(path, filename);
         storage_file_close(sd->file);
         if(!open_read(sd->file, furi_string_get_cstr(path)) ||
@@ -100,27 +101,8 @@ cleanup:
 
 static bool install_file(FcSD* sd, const char* dest) {
     if(storage_common_exists(sd->storage, dest)) return fail(sd, "Already installed");
-    File* out = storage_file_alloc(sd->storage);
-    bool ok = storage_file_open(out, STAGE, FSAM_WRITE, FSOM_CREATE_ALWAYS);
-    uint8_t bytes[512];
-    uint32_t remaining = sd->size;
-    SHA256_CTX ctx;
-    sha256_init(&ctx);
-    while(ok && remaining) {
-        size_t n = MIN(remaining, sizeof bytes);
-        ok = storage_file_read(sd->file, bytes, n) == n && storage_file_write(out, bytes, n) == n;
-        if(ok) sha256_update(&ctx, bytes, n);
-        remaining -= n;
-    }
-    char hash[65];
-    fc_hash_finish(&ctx, hash);
-    ok = ok && !strcmp(hash, sd->package.sha) && storage_file_sync(out);
-    bool closed = storage_file_close(out);
-    storage_file_free(out);
-    if(!ok || !closed || storage_common_rename(sd->storage, STAGE, dest) != FSE_OK) {
-        storage_common_remove(sd->storage, STAGE);
+    if(!fc_store(sd->storage, sd->file, dest, sd->size, sd->package.sha))
         return fail(sd, "Copy failed\nCheck SD space");
-    }
     fc_confirm(sd->dialogs, "Installed", "Open Installed apps\nto send this version.", "Done");
     return false;
 }
@@ -130,8 +112,8 @@ static bool select_package(FcSD* sd, FuriString* path, bool install) {
     if(!inspect(sd, path, install, &released))
         return fail(sd, "Invalid or unsupported\nv1 file, low RAM or\nchecksum mismatch");
     FcPackage* p = &sd->package;
-    char dest[sizeof LIBRARY + FC_FILE_NAME + 2];
-    snprintf(dest, sizeof dest, LIBRARY "/%s", p->filename);
+    char dest[sizeof FC_LIBRARY + FC_FILE_NAME + 2];
+    snprintf(dest, sizeof dest, FC_LIBRARY "/%s", p->filename);
     if(!install && strcmp(furi_string_get_cstr(path), dest))
         return fail(sd, "File name or hash\nmismatch. Reinstall.");
     if(!install) {
@@ -161,10 +143,10 @@ static bool select_package(FcSD* sd, FuriString* path, bool install) {
 
 bool fc_browse(FcSD* sd, FcBrowse action) {
     sd->music = action == FcMusic;
-    const char* base = action == FcInstalled ? LIBRARY : "/ext";
-    if(!sd->music &&
-       (!storage_simply_mkdir(sd->storage, "/ext/apps_data") ||
-        !storage_simply_mkdir(sd->storage, ROOT) || !storage_simply_mkdir(sd->storage, LIBRARY)))
+    const char* base = action == FcInstalled ? FC_LIBRARY : "/ext";
+    if(!sd->music && (!storage_simply_mkdir(sd->storage, "/ext/apps_data") ||
+                      !storage_simply_mkdir(sd->storage, FC_ROOT) ||
+                      !storage_simply_mkdir(sd->storage, FC_LIBRARY)))
         return fail(sd, "Cannot open library");
     FuriString* path = furi_string_alloc_set(base);
     DialogsFileBrowserOptions options;

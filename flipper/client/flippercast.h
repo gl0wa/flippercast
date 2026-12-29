@@ -16,7 +16,19 @@ typedef enum {
     FcAbort,
     FcTracks
 } FcCommand;
-typedef enum { FcUp, FcDown, FcLeft, FcRight, FcOk, FcBack } FcKey;
+typedef enum {
+    FcUp,
+    FcDown,
+    FcLeft,
+    FcRight,
+    FcOk,
+    FcBack,
+    FcPlay,
+    FcPause,
+    FcPlayPause,
+    FcNext,
+    FcPrevious
+} FcKey;
 
 // Single-owner USART client. Poll from the owning thread, never the ISR.
 // The returned event borrows client storage until the next poll.

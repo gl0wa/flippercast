@@ -50,18 +50,18 @@ The client suspends expansion detection while running and restores it on exit.
   warning. Review the ID, claimed source, version and permissions.
 * **Installed apps** revalidates the package and checksum. OK reviews and
   sends it to the active TV, Left offers removal. Approve on TV when asked.
-  Installs stage at `/ext/apps_data/flippercast/install.tmp`, sync and rename
+  Installs stage at `/ext/apps_data/flippercast/install.tmp`, sync, check the staged bytes and rename
   to `installed/<id>@<version>@<sha256>.fcp.json` in the same data directory.
   Previous versions remain available for rollback. Unfinished staging files
   stay out of the library and are overwritten on the next install.
 * **Stream MP3** sends only the selected audio bytes after confirmation.
   Use a low-bitrate 16–24 kbit/s test file, up to 256 MiB, on an isolated LAN.
   No filename or directory listing is transmitted. Tags embedded inside the
-  audio travel with the file. Back aborts a transfer. Playback, seeking and
+  audio travel with the file. OK asks the receiver to toggle playback during streaming. Back aborts a transfer. Playback, seeking and
   sustained throughput depend on the receiver and require hardware tests.
 * **Controller hub** uses the Flipper as P1 and the bridge BLE host as P2.
   OK opens a 30-second pairing window, Left cancels, Right asks to forget.
-  Up opens the remote for input testing. The ESP32-S2 has no BLE host.
+  Up tests P1. Down shows both P2 sticks and four live button indicators. The ESP32-S2 has no BLE host.
   **Wi-Fi survey** requests a passive survey and shows peak RSSI and age.
 * **Sub-GHz RSSI** samples the internal radio at 433.92 MHz with the stock
   270 kHz OOK preset. The launcher checks firmware region permission and

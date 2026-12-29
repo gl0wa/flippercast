@@ -16,6 +16,7 @@ typedef enum {
     Code,
     Replace,
     Hub,
+    PadTest,
     Diagnostics,
     Survey,
     Rssi,
@@ -42,6 +43,14 @@ static const char* const items[ItemCount] = {"TV remote",      "Find Cast TVs", 
                                              "Stop session",   "Sub-GHz RSSI"};
 
 typedef struct {
+    int axes[4];
+    unsigned buttons;
+    bool connected;
+} Pad;
+
+typedef struct {
+    bool diagram;
+    Pad pad;
     char title[RowWidth];
     char row[4][RowWidth];
     int selected;
@@ -63,8 +72,8 @@ typedef struct {
     char code[7], ticket[7];
     unsigned cursor;
     char mode[12], cast[16], ble[16], last[RowWidth];
-    bool wifi, playing, found, pad, waiting;
-    int x, y, buttons;
+    bool wifi, playing, found, waiting;
+    Pad pad;
     int aps, peak, channel;
     uint32_t last_rx, last_query, launched, replace, pair, signal;
     bool paired_window;
@@ -75,6 +84,28 @@ typedef struct {
     uint32_t sampled;
     unsigned events;
 } App;
+
+static void diagram(Canvas* canvas, const Pad* pad) {
+    // Scale both sticks from the bridge's signed -1000..1000 range.
+    for(unsigned i = 0; i < 2; i++) {
+        int x = 19 + 38 * i;
+        canvas_draw_rframe(canvas, x - 15, 18, 31, 31, 5);
+        canvas_draw_line(canvas, x - 12, 33, x + 12, 33);
+        canvas_draw_line(canvas, x, 21, x, 45);
+        canvas_draw_disc(canvas, x + pad->axes[i * 2] * 11 / 1000,
+                         33 + pad->axes[i * 2 + 1] * 11 / 1000, 3);
+        canvas_draw_str(canvas, x - 11, 60, i ? "Right" : "Left");
+    }
+    static const char* const names[] = {"A/L3", "B/R3", "LB", "RB"};
+    for(unsigned i = 0; i < 4; i++) {
+        int y = 21 + i * 12;
+        if(pad->buttons & (1u << i))
+            canvas_draw_disc(canvas, 86, y, 4);
+        else
+            canvas_draw_circle(canvas, 86, y, 4);
+        canvas_draw_str(canvas, 95, y + 3, names[i]);
+    }
+}
 
 static void draw(Canvas* canvas, void* context) {
     App* a = context;
@@ -90,6 +121,10 @@ static void draw(Canvas* canvas, void* context) {
         canvas_draw_circle(canvas, 122, 6, 3);
     canvas_draw_line(canvas, 0, 13, 127, 13);
     canvas_set_font(canvas, FontSecondary);
+    if(s.diagram) {
+        diagram(canvas, &s.pad);
+        return;
+    }
     for(int i = 0; i < 4; i++) {
         int y = 15 + i * 12;
         if(s.selected == i) {
@@ -172,15 +207,21 @@ static void redraw(App* a) {
         break;
     case Hub:
         title = "Controller hub";
-        ROW(0, "P1 Flipper  P2 %s", a->pad ? "live" : a->ble);
-        if(a->pad) {
-            ROW(1, "X%d Y%d Keys %X", a->x, a->y, a->buttons);
+        ROW(0, "P1 Flipper  P2 %s", a->pad.connected ? "live" : a->ble);
+        if(a->pad.connected) {
+            ROW(1, "Down: P2 controls");
         } else if(a->paired_window) {
             ROW(1, "Pairing... %lus", 30UL - (furi_get_tick() - a->pair) / furi_ms_to_ticks(1000));
         } else
             ROW(1, "P2 via ESP BLE");
         ROW(2, "OK pair  Left cancel");
         ROW(3, "Right forget  Up test");
+        break;
+    case PadTest:
+        title = "P2 / ESP BLE";
+        s.diagram = a->pad.connected && s.online;
+        s.pad = a->pad;
+        if(!s.diagram) ROW(1, "P2 disconnected");
         break;
     case Rssi:
         title = "433.92 MHz RX";
@@ -213,11 +254,15 @@ static void redraw(App* a) {
         break;
     case Upload:
         title = a->tx.music ? "MP3 to TV" : "Sending app";
-        ROW(0, "%lu / %lu KB", (unsigned long)a->tx.sent / 1024, (unsigned long)a->tx.size / 1024);
+        if(a->tx.size < 1024)
+            ROW(0, "%lu / %lu bytes", (unsigned long)a->tx.sent, (unsigned long)a->tx.size);
+        else
+            ROW(0, "%lu / %lu KB", (unsigned long)a->tx.sent / 1024,
+                (unsigned long)a->tx.size / 1024);
         ROW(1, "%lu%% sent", (unsigned long)(((uint64_t)a->tx.sent * 100) / a->tx.size));
         ROW(2, "%s",
             a->tx.ending  ? "Finishing..."
-            : a->tx.music ? "Check TV for prompt"
+            : a->tx.music ? "OK play / pause"
                           : "Waiting for ACK");
         ROW(3, "Back to abort");
         break;
@@ -324,14 +369,16 @@ static void event(App* a, const FcJson* d) {
     } else if(TYPE("signal") && !strcmp(TEXT("band"), "wifi"))
         survey(a, d, VALUE("channels"));
     else if(TYPE("pad") && number(VALUE("player"), 1, 4, 0) == 2) {
-        a->pad = VALUE("connected")->kind == 't';
-        if(a->pad) a->paired_window = false;
         const FcNode* axes = VALUE("axes");
-        if(axes->kind == '[' && axes->next - (axes - d->nodes) >= 3) {
-            a->x = number(axes + 1, -1000, 1000, 0);
-            a->y = number(axes + 2, -1000, 1000, 0);
+        a->pad = (Pad){0};
+        if(VALUE("connected")->kind == 't' && axes->kind == '[' &&
+           axes->next - (axes - d->nodes) == 5) {
+            a->paired_window = false;
+            a->pad.connected = true;
+            for(int i = 0; i < 4; i++)
+                a->pad.axes[i] = number(axes + 1 + i, -1000, 1000, 0);
+            a->pad.buttons = number(VALUE("buttons"), 0, 65535, 0);
         }
-        a->buttons = number(VALUE("buttons"), 0, 65535, 0);
     } else if(TYPE("error")) {
         const char* code = *TEXT("code") ? TEXT("code") : "Bridge error";
         if(a->page == Upload)
@@ -376,6 +423,7 @@ static void select_item(App* a) {
         a->page = Discover;
         a->choice = a->count = 0;
         a->found = false;
+        a->launched = furi_get_tick();
         a->waiting = false;
         fc_command(a->client, FcDiscover);
         break;
@@ -497,8 +545,16 @@ static bool keypress(App* a, InputEvent e) {
         if((unsigned)k < COUNT_OF(keys)) fc_input(a->client, keys[k]);
         return true;
     }
+    if(a->page == Upload && a->tx.music && k == InputKeyOk) {
+        fc_input(a->client, FcPlayPause);
+        return true;
+    }
     if(k == InputKeyBack) {
         if(a->page == Home) return false;
+        if(a->page == PadTest) {
+            a->page = Hub;
+            return true;
+        }
         if(a->page == Upload) finish(a, false, "Cancelled");
         if(a->page == Code) {
             memset(a->code, 0, sizeof a->code);
@@ -542,6 +598,8 @@ static bool keypress(App* a, InputEvent e) {
             pad_action(a, CancelPair, false);
         else if(k == InputKeyRight && e.type == InputTypeShort)
             pad_action(a, ForgetPad, false);
+        else if(k == InputKeyDown)
+            a->page = PadTest;
         else if(k == InputKeyUp) {
             a->page = Remote;
             COPY(a->last, "P1 Flipper input");
@@ -571,7 +629,17 @@ static void tick(App* a) {
             finish(a, false, "Transfer timed out");
         return;
     }
+    if(a->events && expired(a->last_rx, 10000)) {
+        a->pad.connected = false;
+        a->playing = false;
+        a->wifi = false;
+        a->request = None;
+        COPY(a->cast, "offline");
+        COPY(a->ble, "unknown");
+    }
     if(a->page == Replace && expired(a->replace, 5500)) message(a, "Launch expired");
+    if(a->page == Discover && !a->found && !a->waiting && expired(a->launched, 15000))
+        message(a, "No discovery reply");
     if(a->page == Discover && a->waiting && expired(a->launched, 20000)) {
         a->waiting = false;
         message(a, "No launch reply");
