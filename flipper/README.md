@@ -70,6 +70,40 @@ The client suspends expansion detection while running and restores it on exit.
   in dBm to TV. The last three readings stay in RAM. No packet decoding,
   payload capture, raw signal transfer or RF transmission is performed.
 
+## Receive from phone on local Android TV
+
+1. Pair the phone and ESP bridge separately with the same local Android TV.
+   Keep the TV app open. Use a trusted isolated LAN. Android serves the
+   companion over plain HTTP.
+2. Offer one SDK package from the phone. The TV keeps the original UTF-8 bytes
+   in memory for up to 120 seconds. A **Phone offer** heading on the Flipper
+   indicates a pending transfer. There is no automatic download or dialog.
+3. From **TV remote** hold Back to return to the menu. Choose **Receive from
+   phone** (Up once from the first item). Check the size and SHA-256 prefix.
+   Left rejects the offer. Back leaves it pending. Press OK to request the
+   bytes in RAM, or Back during transfer to cancel.
+4. The launcher checks the exact digest, local compatibility, schema and
+   permissions. Review the name, ID, claimed source, version and permissions.
+   Press **Install** to write to SD. Back during review rejects without writing.
+   The digest identifies the offered bytes. It cannot establish the publisher.
+5. The phone receives the result through its paired session. Open **Installed
+   apps** to send the package to the TV separately. An SD install never
+   launches the package. Duplicate files stay untouched.
+
+The [UART protocol](../esp/PROTOCOL.md) uses `sd_offer` for the size and
+digest, `sd_get` for each requested offset and `sd_data` for up to 240 bytes
+in padded base64. Only the original digest and an `sd_result` status of
+`installed`, `rejected` or `failed` return to the sender. A dropped result
+can leave the phone reporting failure after a successful install. Check the
+Flipper library before retrying. No remote file paths or SD listings are used.
+
+Each chunk must arrive within ten seconds. An invalid offset, unavailable
+heap, hash mismatch, incompatible package, expired transfer or failed SD
+write stops the operation. Allow space for two copies in RAM during validation.
+A new offer may be needed after a disconnect. The host tests exercise a
+16 KiB package, invalid base64, out-of-order data, corruption, rejection,
+expiry, short writes and interrupted installs.
+
 ## Native integration
 
 Copy [client](client/) and [vendor](vendor/), preserving their relative
@@ -104,5 +138,5 @@ up to 127 JSON nodes, six nesting levels and 16 KiB per document subject
 to available heap. It accepts literal UTF-8 on UART but no Unicode escapes.
 It rejects duplicate keys, unknown fields, scripts, URLs as entry points,
 unexpected permissions, incompatible known modes and unsafe release paths.
-Full catalogue ingestion, phone-to-SD writes and native BLE central mode
+Full catalogue ingestion and native BLE central mode
 are outside this launcher build. SHA-256 attribution is in [vendor](vendor/).

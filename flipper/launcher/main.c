@@ -3,6 +3,7 @@
 #include <subghz/devices/cc1101_configs.h>
 #include <furi_hal.h>
 #include "../client/transfer.h"
+#include <core/memmgr_heap.h>
 #include <gui/gui.h>
 #include <input/input.h>
 #include <stdio.h>
@@ -21,6 +22,7 @@ typedef enum {
     Survey,
     Rssi,
     Upload,
+    Inbox,
     Message
 } Page;
 typedef enum {
@@ -35,12 +37,13 @@ typedef enum {
     Info,
     Stop,
     SubGhz,
+    Receive,
     ItemCount
 } Item;
-static const char* const items[ItemCount] = {"TV remote",      "Find Cast TVs",   "Pair local TV",
-                                             "Installed apps", "Install from SD", "Stream MP3",
-                                             "Controller hub", "Wi-Fi survey",    "Diagnostics",
-                                             "Stop session",   "Sub-GHz RSSI"};
+static const char* const items[ItemCount] = {
+    "TV remote",       "Find Cast TVs", "Pair local TV",  "Installed apps",
+    "Install from SD", "Stream MP3",    "Controller hub", "Wi-Fi survey",
+    "Diagnostics",     "Stop session",  "Sub-GHz RSSI",   "Receive from phone"};
 
 typedef struct {
     int axes[4];
@@ -65,6 +68,8 @@ typedef struct {
     ViewPort* port;
     FcSD sd;
     FcTransfer tx;
+    FcInbox inbox;
+    bool offer_visible;
     Page page;
     unsigned item;
     char tv[MaxTvs][RowWidth];
@@ -152,9 +157,11 @@ static bool expired(uint32_t since, uint32_t ms) {
 
 static void redraw(App* a) {
     Screen s = {.selected = -1, .online = a->events && !expired(a->last_rx, 10000)};
+    a->offer_visible = a->page == Inbox && a->inbox.size && !a->inbox.bytes;
     const char* title = "FlipperCast";
     switch(a->page) {
     case Home: {
+        if(a->inbox.size) title = "Phone offer";
         int start = a->item > 3 ? a->item - 3 : 0;
         s.selected = a->item - start;
         for(int i = 0; i < 4; i++)
@@ -252,6 +259,27 @@ static void redraw(App* a) {
         ROW(2, "TV %.10s BLE %.8s", a->cast, a->ble);
         ROW(3, "%lu KB free / OK poll", (unsigned long)memmgr_get_free_heap() / 1024);
         break;
+    case Inbox:
+        title = "Receive from phone";
+        if(a->inbox.bytes) {
+            ROW(0, "Downloading to RAM");
+            ROW(1, "%lu / %lu bytes", (unsigned long)a->inbox.offset, (unsigned long)a->inbox.size);
+            ROW(2, "No SD writes yet");
+            ROW(3, "Back to reject");
+        } else if(a->inbox.size) {
+            ROW(0, "%lu bytes", (unsigned long)a->inbox.size);
+            ROW(1, "SHA %.12s", a->inbox.sha);
+            ROW(2, "OK to download");
+            ROW(3, "Left reject  Back exit");
+        } else {
+            ROW(0, "%s",
+                a->playing && !strcmp(a->mode, "local") ? "No pending package"
+                                                        : "Pair local TV first");
+            ROW(1, "Offer from phone");
+            ROW(2, "on the same TV");
+            ROW(3, "Back for menu");
+        }
+        break;
     case Upload:
         title = a->tx.music ? "MP3 to TV" : "Sending app";
         if(a->tx.size < 1024)
@@ -282,6 +310,43 @@ static void redraw(App* a) {
 static void message(App* a, const char* text) {
     snprintf(a->last, sizeof a->last, "%s", text);
     a->page = Message;
+}
+
+static void inbox_finish(App* a, FcSdResult result, const char* text) {
+    fc_sd_result(a->client, a->inbox.sha, result);
+    free(a->inbox.bytes);
+    a->inbox = (FcInbox){0};
+    message(a, text);
+}
+
+static void inbox_start(App* a) {
+    FcInbox* in = &a->inbox;
+    if(!in->size || in->bytes || !a->playing || strcmp(a->mode, "local") ||
+       expired(in->offered, 120000))
+        return;
+    if(in->size + 512 > memmgr_heap_get_max_free_block() ||
+       in->size * 2 + 6500 > memmgr_get_free_heap()) {
+        inbox_finish(a, FcFailedResult, "Not enough RAM");
+        return;
+    }
+    uint8_t* bytes = malloc(in->size);
+    if(!fc_download(in, a->client, bytes, in->size, furi_get_tick()))
+        inbox_finish(a, FcFailedResult, "Download failed");
+}
+
+static void inbox_data(App* a, const FcJson* d) {
+    FcInbox* in = &a->inbox;
+    if(!in->bytes) return;
+    if(expired(in->offered, 120000) || expired(in->requested, 10000) ||
+       !fc_data(in, a->client, d, furi_get_tick())) {
+        inbox_finish(a, FcFailedResult, "Bad data or timeout");
+    } else if(in->offset == in->size) {
+        FcSdResult result = fc_install_offer(&a->sd, in);
+        inbox_finish(a, result,
+                     result == FcInstalledResult  ? "Installed on SD"
+                     : result == FcRejectedResult ? "Install rejected"
+                                                  : "Install failed");
+    }
 }
 
 static void finish(App* a, bool success, const char* text) {
@@ -328,16 +393,35 @@ static void event(App* a, const FcJson* d) {
     const FcNode* root = d->nodes + 1;
     const char* type = TEXT("type");
     // The bridge may report the discarded expansion probe before status.
-    if(!a->events && a->page == Home && TYPE("error") && !strcmp(TEXT("code"), "frame"))
-        return;
+    if(!a->events && a->page == Home && TYPE("error") && !strcmp(TEXT("code"), "frame")) return;
     a->events++;
     a->last_rx = furi_get_tick();
+    if(TYPE("sd_offer")) {
+        // Queue only metadata. A TV, phone or serial peer cannot open a dialog.
+        if(a->playing && !strcmp(a->mode, "local") && fc_offer(&a->inbox, d, a->last_rx))
+            a->offer_visible = false;
+        return;
+    }
+    if(TYPE("sd_data")) {
+        inbox_data(a, d);
+        return;
+    }
+    if(TYPE("error") && !strcmp(TEXT("code"), "sd_transfer")) {
+        if(a->inbox.bytes) inbox_finish(a, FcFailedResult, "Phone transfer failed");
+        return;
+    }
     if(TYPE("status")) {
         a->wifi = VALUE("wifi")->kind == 't';
         a->playing = VALUE("playing")->kind == 't';
         COPY(a->cast, TEXT("cast"));
         COPY(a->ble, TEXT("ble"));
         if(*TEXT("mode")) COPY(a->mode, TEXT("mode"));
+        if(!a->playing || strcmp(a->mode, "local")) {
+            if(a->inbox.bytes)
+                inbox_finish(a, FcFailedResult, "TV disconnected");
+            else
+                a->inbox = (FcInbox){0};
+        }
         if(!a->wifi) {
             a->count = 0;
             a->choice = 0;
@@ -384,7 +468,9 @@ static void event(App* a, const FcJson* d) {
         }
     } else if(TYPE("error")) {
         const char* code = *TEXT("code") ? TEXT("code") : "Bridge error";
-        if(a->page == Upload)
+        if(a->inbox.bytes)
+            inbox_finish(a, FcFailedResult, code);
+        else if(a->page == Upload)
             finish(a, false, code);
         else if(a->page == Discover && a->waiting && !strcmp(code, "replace")) {
             a->page = Replace;
@@ -452,6 +538,9 @@ static void select_item(App* a) {
     case Wireless:
         a->page = Survey;
         fc_command(a->client, FcScan);
+        break;
+    case Receive:
+        a->page = Inbox;
         break;
     case SubGhz:
         a->page = Rssi;
@@ -554,6 +643,10 @@ static bool keypress(App* a, InputEvent e) {
     }
     if(k == InputKeyBack) {
         if(a->page == Home) return false;
+        if(a->inbox.bytes) {
+            inbox_finish(a, FcRejectedResult, "Download cancelled");
+            return true;
+        }
         if(a->page == PadTest) {
             a->page = Hub;
             return true;
@@ -569,6 +662,14 @@ static bool keypress(App* a, InputEvent e) {
         return true;
     }
     switch(a->page) {
+    case Inbox:
+        if(a->offer_visible && !a->inbox.bytes && a->inbox.size) {
+            if(k == InputKeyOk)
+                inbox_start(a);
+            else if(k == InputKeyLeft && e.type == InputTypeShort)
+                inbox_finish(a, FcRejectedResult, "Offer rejected");
+        }
+        break;
     case Home:
         if(k == InputKeyDown) a->item = (a->item + 1) % ItemCount;
         if(k == InputKeyUp) a->item = (a->item + ItemCount - 1) % ItemCount;
@@ -625,6 +726,17 @@ static bool keypress(App* a, InputEvent e) {
 }
 
 static void tick(App* a) {
+    if(a->inbox.size && expired(a->inbox.offered, 120000)) {
+        if(a->inbox.bytes)
+            inbox_finish(a, FcFailedResult, "Offer expired");
+        else
+            a->inbox = (FcInbox){0};
+    }
+    if(a->inbox.bytes) {
+        if(expired(a->inbox.requested, 10000))
+            inbox_finish(a, FcFailedResult, "Download timed out");
+        return;
+    }
     if(a->request && (a->page != Remote || expired(a->requested, 15000))) a->request = None;
     if(a->paired_window && expired(a->pair, 30000)) a->paired_window = false;
     if(a->page == Upload) {
@@ -633,6 +745,7 @@ static void tick(App* a) {
         return;
     }
     if(a->events && expired(a->last_rx, 10000)) {
+        a->inbox = (FcInbox){0};
         a->pad.connected = false;
         a->playing = false;
         a->wifi = false;
@@ -687,7 +800,8 @@ int32_t flippercast_app(void* arg) {
             event(a, d);
         InputEvent key;
         bool pressed =
-            furi_message_queue_get(a->keys, &key, furi_ms_to_ticks(a->page == Upload ? 3 : 25)) ==
+            furi_message_queue_get(
+                a->keys, &key, furi_ms_to_ticks((a->page == Upload || a->inbox.bytes) ? 3 : 25)) ==
             FuriStatusOk;
         if(pressed && !keypress(a, key)) break;
         tick(a);

@@ -45,3 +45,7 @@ bool fc_begin(FcClient* client, uint32_t size, const char* package_sha256); // N
 bool fc_chunk(FcClient* client, uint32_t offset, const uint8_t* bytes, size_t count);
 bool fc_end(FcClient* client, const char* mp3_sha256); // NULL for package
 bool fc_sample(FcClient* client, int rssi);            // approved 433.92 MHz RSSI in dBm
+
+typedef enum { FcInstalledResult, FcRejectedResult, FcFailedResult } FcSdResult;
+bool fc_sd_get(FcClient* client, const char* sha256, uint32_t offset);
+bool fc_sd_result(FcClient* client, const char* sha256, FcSdResult result);

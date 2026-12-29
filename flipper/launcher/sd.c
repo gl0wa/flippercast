@@ -107,6 +107,26 @@ static bool install_file(FcSD* sd, const char* dest) {
     return false;
 }
 
+static bool approve(FcSD* sd, bool install) {
+    const FcPackage* p = &sd->package;
+    return review(sd, "Application", p->name) && review(sd, "App ID", p->id) &&
+           review(sd, "Claimed source", p->source) && review(sd, "Version", p->version) &&
+           fc_confirm(sd->dialogs, "Permissions", p->permissions, install ? "Install" : "Send");
+}
+
+FcSdResult fc_install_offer(FcSD* sd, const FcInbox* inbox) {
+    size_t size = inbox->size;
+    if(size + 512 > memmgr_heap_get_max_free_block() || size + 6000 > memmgr_get_free_heap())
+        return FcFailedResult;
+    char* scratch = malloc(size + 1);
+    bool valid = fc_verify_offer(inbox, &sd->package, scratch, size + 1);
+    free(scratch);
+    if(!valid) return FcFailedResult;
+    bool approved = approve(sd, true);
+    bool valid_time = furi_get_tick() - inbox->offered < furi_ms_to_ticks(120000);
+    return fc_publish_offer(sd->storage, inbox, &sd->package, approved, valid_time);
+}
+
 static bool select_package(FcSD* sd, FuriString* path, bool install) {
     bool released = false;
     if(!inspect(sd, path, install, &released))
@@ -134,20 +154,14 @@ static bool select_package(FcSD* sd, FuriString* path, bool install) {
                                    : "No release checksum.\nTrust this SD file?",
                           "Review"))
         return false;
-    if(!review(sd, "Application", p->name) || !review(sd, "App ID", p->id) ||
-       !review(sd, "Claimed source", p->source) || !review(sd, "Version", p->version) ||
-       !fc_confirm(sd->dialogs, "Permissions", p->permissions, install ? "Install" : "Send"))
-        return false;
+    if(!approve(sd, install)) return false;
     return install ? install_file(sd, dest) : true;
 }
 
 bool fc_browse(FcSD* sd, FcBrowse action) {
     sd->music = action == FcMusic;
     const char* base = action == FcInstalled ? FC_LIBRARY : "/ext";
-    if(!sd->music && (!storage_simply_mkdir(sd->storage, "/ext/apps_data") ||
-                      !storage_simply_mkdir(sd->storage, FC_ROOT) ||
-                      !storage_simply_mkdir(sd->storage, FC_LIBRARY)))
-        return fail(sd, "Cannot open library");
+    if(!sd->music && !fc_library(sd->storage)) return fail(sd, "Cannot open library");
     FuriString* path = furi_string_alloc_set(base);
     DialogsFileBrowserOptions options;
     dialog_file_browser_set_basic_options(&options, sd->music ? ".mp3" : ".json", NULL);

@@ -1,6 +1,7 @@
 #include "../client/wire.h"
 #include "../launcher/package.h"
 #include "../launcher/request.h"
+#include "../launcher/inbox.h"
 #include "../example/demo.h"
 #include <assert.h>
 #include <stdio.h>
@@ -21,6 +22,93 @@ static bool feed(FcReceiver* rx, const char* bytes) {
     while(*bytes)
         got |= fc_receive(rx, *bytes++);
     return got;
+}
+
+static bool announce(FcInbox* in, const char* hash, unsigned size, uint32_t now) {
+    FcReceiver rx = {0};
+    char line[FC_FRAME];
+    snprintf(line, sizeof line, "{\"v\":1,\"type\":\"sd_offer\",\"size\":%u,\"sha256\":\"%s\"}\n",
+             size, hash);
+    assert(feed(&rx, line));
+    return fc_offer(in, &rx.event, now);
+}
+
+static bool deliver(FcInbox* in, unsigned offset, const char* encoded) {
+    FcReceiver rx = {0};
+    char line[FC_FRAME];
+    snprintf(line, sizeof line, "{\"v\":1,\"type\":\"sd_data\",\"offset\":%u,\"data\":\"%s\"}\n",
+             offset, encoded);
+    assert(feed(&rx, line));
+    return fc_data(in, NULL, &rx.event, 123);
+}
+
+static void phone(void) {
+    FcInbox in = {0};
+    FcPackage pkg = {0};
+    uint8_t input[FC_PACKAGE_MAX], bytes[FC_PACKAGE_MAX];
+    char scratch[FC_PACKAGE_MAX + 1], sha[65], expected[FC_FRAME];
+    SHA256_CTX ctx;
+    memset(input, ' ', sizeof input);
+    memcpy(input, demo, sizeof demo - 1);
+    sha256_init(&ctx);
+    sha256_update(&ctx, input, sizeof input);
+    fc_hash_finish(&ctx, sha);
+    sent[0] = 0;
+    assert(!announce(&in, sha, 0, 10));
+    assert(!announce(&in, sha, sizeof input + 1, 10));
+    assert(!announce(&in, "BAD", 20, 10));
+    assert(announce(&in, sha, sizeof input, 10));
+    assert(!announce(&in, sha, sizeof input, 11) && in.offered == 10);
+    assert(!in.bytes && !sent[0]);
+    assert(!deliver(&in, 0, "e30=")); // unsolicited bytes
+    assert(!fc_download(&in, NULL, bytes, sizeof bytes - 1, 12) && !sent[0]);
+    assert(fc_download(&in, NULL, bytes, sizeof bytes, 12));
+    assert(!announce(&in, sha, 123, 13) && in.size == sizeof input);
+    assert(!fc_verify_offer(&in, &pkg, scratch, sizeof scratch));
+    assert(!deliver(&in, 240, "e30=") && !in.offset);
+    assert(!deliver(&in, 0, "a===") && !in.offset);
+    assert(!deliver(&in, 0, "aQ=A") && !in.offset);
+    assert(!deliver(&in, 0, "aR==") && !in.offset);
+    assert(!deliver(&in, 0, "aaaaa") && !in.offset);
+    char oversized[325];
+    memset(oversized, 'A', 324);
+    oversized[324] = 0;
+    assert(!deliver(&in, 0, oversized) && !in.offset);
+    for(size_t offset = 0; offset < sizeof input; offset += 240) {
+        snprintf(expected, sizeof expected,
+                 "{\"v\":1,\"type\":\"sd_get\",\"sha256\":\"%s\",\"offset\":%u}\n", sha,
+                 (unsigned)offset);
+        assert(!strcmp(sent, expected));
+        size_t n = sizeof input - offset;
+        if(n > 240) n = 240;
+        // Reuse the production encoder to build the opposite direction frame.
+        assert(fc_chunk(NULL, offset, input + offset, n));
+        char* start = strstr(sent, "\"data\":\"") + 8;
+        *strchr(start, '"') = 0;
+        assert(deliver(&in, offset, start));
+        assert(in.offset == offset + n && !memcmp(input, bytes, in.offset));
+        assert(!deliver(&in, offset, "e30=")); // replay
+    }
+    assert(!deliver(&in, sizeof input, "aQ=="));
+    assert(!fc_verify_offer(&in, &pkg, scratch, sizeof scratch - 1));
+    assert(fc_verify_offer(&in, &pkg, scratch, sizeof scratch));
+    assert(!memcmp(input, bytes, sizeof bytes) && !strcmp(pkg.sha, sha));
+    bytes[sizeof bytes - 1] = '\n';
+    assert(!fc_verify_offer(&in, &pkg, scratch, sizeof scratch));
+    assert(fc_sd_result(NULL, sha, FcInstalledResult) && strstr(sent, "\"status\":\"installed\""));
+    assert(fc_sd_result(NULL, sha, FcRejectedResult) && strstr(sent, "\"status\":\"rejected\""));
+    assert(fc_sd_result(NULL, sha, FcFailedResult) && strstr(sent, "\"status\":\"failed\""));
+    assert(!fc_sd_result(NULL, sha, (FcSdResult)6));
+    assert(!fc_sd_get(NULL, "bad", 0) && !fc_sd_get(NULL, sha, 16384));
+    in = (FcInbox){0};
+    assert(announce(&in, sha, 1, 1) && fc_download(&in, NULL, bytes, sizeof bytes, 2));
+    assert(!deliver(&in, 0, "e30=")); // exceeds advertised size
+    assert(deliver(&in, 0, "eA==") && in.offset == 1);
+    sha256_init(&ctx);
+    sha256_update(&ctx, bytes, 1);
+    fc_hash_finish(&ctx, in.sha);
+    assert(!fc_verify_offer(&in, &pkg, scratch, sizeof scratch)); // matching hash, invalid package
+    puts("phone offer, bounded download and verification tests passed");
 }
 
 static size_t read_file(const char* path, char* buf) {
@@ -127,6 +215,7 @@ int main(int argc, char** argv) {
     FcPackage pkg = {0};
     assert(fc_parse(&doc, copy, sizeof copy - 1) && fc_package(&doc, &pkg));
     assert(fc_input(NULL, FcPlayPause) && strstr(sent, "playpause"));
+    phone();
     test_store();
     transfers();
     puts("wire and transfer tests passed");

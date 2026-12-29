@@ -25,3 +25,5 @@ bool storage_file_close(File*);
 void storage_file_free(File*);
 int storage_common_rename(Storage*, const char*, const char*);
 int storage_common_remove(Storage*, const char*);
+size_t storage_file_write(File*, const void*, size_t);
+bool storage_simply_mkdir(Storage*, const char*);

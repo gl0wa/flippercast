@@ -106,3 +106,15 @@ bool fc_sample(FcClient* c, int rssi) {
     FRAME("{\"v\":1,\"type\":\"signal\",\"band\":\"subghz\",\"frequency\":433920000,\"rssi\":%d}\n",
           rssi);
 }
+
+bool fc_sd_get(FcClient* c, const char* hash, uint32_t offset) {
+    if(!hash || !digest(hash) || offset >= 16384) return false;
+    FRAME("{\"v\":1,\"type\":\"sd_get\",\"sha256\":\"%s\",\"offset\":%" PRIu32 "}\n", hash, offset);
+}
+
+bool fc_sd_result(FcClient* c, const char* hash, FcSdResult result) {
+    static const char* const names[] = {"installed", "rejected", "failed"};
+    if(!hash || !digest(hash) || (unsigned)result >= sizeof names / sizeof *names) return false;
+    FRAME("{\"v\":1,\"type\":\"sd_result\",\"sha256\":\"%s\",\"status\":\"%s\"}\n", hash,
+          names[result]);
+}

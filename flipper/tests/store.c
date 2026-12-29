@@ -4,7 +4,13 @@
 #include <stdio.h>
 
 static enum { NoFault, Open, Partial, Sync, Corrupt, Read, Close, Rename } fault;
-static const char dest[] = FC_LIBRARY "/fixture.fcp.json";
+static char dest[240] = FC_LIBRARY "/fixture.fcp.json";
+static unsigned mkdir_calls;
+bool storage_simply_mkdir(Storage* s, const char* path) {
+    assert(s && path);
+    ++mkdir_calls;
+    return true;
+}
 bool storage_common_exists(Storage* s, const char* name) {
     assert(!strcmp(name, dest));
     return s->published;
@@ -23,6 +29,13 @@ bool storage_file_copy_to_file(File* source, File* out, size_t n) {
     memcpy(out->data, source->data, out->size);
     out->offset = out->size;
     return fault != Partial;
+}
+size_t storage_file_write(File* f, const void* bytes, size_t size) {
+    assert(f->opened && sizeof f->data >= size);
+    f->size = fault == Partial ? size / 2 : size;
+    memcpy(f->data, bytes, f->size);
+    f->offset = f->size;
+    return f->size;
 }
 bool storage_file_sync(File* f) {
     if(fault == Corrupt) f->data[0] ^= 1;
@@ -73,6 +86,8 @@ void test_store(void) {
     for(fault = Open; fault <= Rename; fault++) {
         assert(!fc_store(&s, &source, dest, source.size, expected));
         assert(!s.published && !s.stage.opened && !s.stage.size);
+        assert(!fc_store_bytes(&s, source.data, dest, source.size, expected));
+        assert(!s.published && !s.stage.opened && !s.stage.size);
     }
     fault = NoFault;
     s.stage.size = 998; // interrupted earlier install
@@ -80,5 +95,20 @@ void test_store(void) {
     assert(s.published && s.stage.size == source.size);
     assert(!fc_store(&s, &source, dest, source.size, expected));
     assert(s.published);
+    assert(!fc_store_bytes(&s, source.data, dest, source.size, expected));
+    s.published = false;
+    assert(fc_store_bytes(&s, source.data, dest, source.size, expected));
+    assert(s.published && !memcmp(s.stage.data, source.data, source.size));
+    FcPackage pkg = {.local = true, .filename = "demo.fcp.json"};
+    FcInbox offer = {.bytes = source.data, .size = source.size, .offset = source.size};
+    strcpy(offer.sha, expected);
+    strcpy(pkg.sha, expected);
+    s = (Storage){0};
+    strcpy(dest, FC_LIBRARY "/demo.fcp.json");
+    assert(fc_publish_offer(&s, &offer, &pkg, false, true) == FcRejectedResult);
+    assert(fc_publish_offer(&s, &offer, &pkg, true, false) == FcFailedResult);
+    assert(!mkdir_calls && !s.stage.size && !s.published);
+    assert(fc_publish_offer(&s, &offer, &pkg, true, true) == FcInstalledResult);
+    assert(mkdir_calls == 3 && s.published);
     puts("SD staging and failure recovery tests passed");
 }
