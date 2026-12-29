@@ -39,6 +39,9 @@ The client suspends expansion detection while running and restores it on exit.
   **Find Cast TVs** lists up to eight hybrid targets. Select with OK.
   Replacing a running session requires separate confirmation within 5.5 seconds.
 * **TV remote** sends arrows, OK and Back. Hold Back to return to the menu.
+  The remote displays the TV screen and focus index when available. For a
+  pending TV request, hold OK within 15 seconds to review. Only the Flipper
+  user can choose an SD file or approve a controller or Sub-GHz action.
   **Stop session** asks for confirmation before contacting the bridge.
 * Copy a validated SDK `release.json` and its sibling `*.fcp.json` to the SD.
   In **Install from SD** choose the release. The launcher checks its exact
@@ -60,16 +63,39 @@ The client suspends expansion detection while running and restores it on exit.
   OK opens a 30-second pairing window, Left cancels, Right asks to forget.
   Up opens the remote for input testing. The ESP32-S2 has no BLE host.
   **Wi-Fi survey** requests a passive survey and shows peak RSSI and age.
+* **Sub-GHz RSSI** samples the internal radio at 433.92 MHz with the stock
+  270 kHz OOK preset. The launcher checks firmware region permission and
+  hardware frequency validity before each reading. OK asks for one sample.
+  In an active session the approval also covers forwarding one RSSI value
+  in dBm to TV. The last three readings stay in RAM. No packet decoding,
+  payload capture, raw signal transfer or RF transmission is performed.
 
 ## Native integration
 
-Copy [client](client/) and include `client/*.c` in your FAP manifest.
+Copy [client](client/) and [vendor](vendor/), preserving their relative
+paths. Include `client/*.c` and `vendor/sha256.c` in your FAP manifest.
 [Show on TV](example/show.c) is a separate application using the same API.
 Open once with `fc_open()`, check for NULL, call `fc_launch(c, -1, false)`
 or `fc_input(c, FcOk)`, poll `fc_poll(c)` in the app thread, then
 `fc_close(c)`. Poll results borrow storage until the next poll. No callback
 executes application code in the UART interrupt. Sending a command does not
 imply success. Wait for status or an error. Never auto-confirm replacement.
+
+**Show on TV** asks before sending the built-in Two Dice package, which has
+no requested permissions. Start a session in FlipperCast first, or allow the
+example to launch a previously selected idle hybrid TV. It uses
+`fc_start` and `fc_ack` with a read callback over immutable package bytes.
+The launcher uses the same helpers over one open SD file. Each ACK must
+match the exact next offset. After the final ACK, wait for the bridge's
+`done` before calling this a delivered transfer. A transfer is separate
+from the receiver's approval, installation or playback.
+
+The [UART contract](../esp/PROTOCOL.md) covers begin/chunk/end, the
+generic selected track, local pairing and Sub-GHz samples. The Flipper
+accepts TV `request.action` values `pair`, `cancel` and `forget` for player 2,
+`scan` for band `subghz`, `player` with command `list`, and `package`.
+Each offers a local review. A request never supplies an SD path. No
+receiver feedback is required for direct menu operation.
 
 The [SDK](https://github.com/gl0wa/flippercast-sdk) validator remains the
 authoritative publisher and TV check. This bounded launcher subset accepts

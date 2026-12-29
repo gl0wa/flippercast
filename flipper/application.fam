@@ -15,7 +15,7 @@ App(
     name="Show on TV",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="show_on_tv_app",
-    sources=["client/*.c", "example/*.c"],
+    sources=["client/*.c", "vendor/*.c", "example/*.c"],
     stack_size=4096,
     fap_version="0.1",
     fap_category="Examples",

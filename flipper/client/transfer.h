@@ -1,6 +1,8 @@
 #pragma once
-#include "../client/flippercast.h"
-#include "package.h"
+#include "flippercast.h"
+#include "../vendor/sha256.h"
+
+void fc_hash_finish(SHA256_CTX* ctx, char hex[65]);
 
 typedef struct {
     uint32_t size;

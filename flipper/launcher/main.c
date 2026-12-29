@@ -1,5 +1,8 @@
 #include "sd.h"
-#include "transfer.h"
+#include "request.h"
+#include <subghz/devices/cc1101_configs.h>
+#include <furi_hal.h>
+#include "../client/transfer.h"
 #include <gui/gui.h>
 #include <input/input.h>
 #include <stdio.h>
@@ -15,6 +18,7 @@ typedef enum {
     Hub,
     Diagnostics,
     Survey,
+    Rssi,
     Upload,
     Message
 } Page;
@@ -29,11 +33,13 @@ typedef enum {
     Wireless,
     Info,
     Stop,
+    SubGhz,
     ItemCount
 } Item;
-static const char* const items[ItemCount] = {
-    "TV remote",  "Find Cast TVs",  "Pair local TV", "Installed apps", "Install from SD",
-    "Stream MP3", "Controller hub", "Wi-Fi survey",  "Diagnostics",    "Stop session"};
+static const char* const items[ItemCount] = {"TV remote",      "Find Cast TVs",   "Pair local TV",
+                                             "Installed apps", "Install from SD", "Stream MP3",
+                                             "Controller hub", "Wi-Fi survey",    "Diagnostics",
+                                             "Stop session",   "Sub-GHz RSSI"};
 
 typedef struct {
     char title[RowWidth];
@@ -62,6 +68,11 @@ typedef struct {
     int aps, peak, channel;
     uint32_t last_rx, last_query, launched, replace, pair, signal;
     bool paired_window;
+    FcRequest request;
+    uint32_t requested;
+    int rssi[3];
+    unsigned readings;
+    uint32_t sampled;
     unsigned events;
 } App;
 
@@ -92,7 +103,8 @@ static void draw(Canvas* canvas, void* context) {
 
 static void input(InputEvent* e, void* context) {
     App* a = context;
-    if(e->type == InputTypeShort || (e->type == InputTypeLong && e->key == InputKeyBack) ||
+    if(e->type == InputTypeShort ||
+       (e->type == InputTypeLong && (e->key == InputKeyBack || e->key == InputKeyOk)) ||
        (e->type == InputTypeRepeat && e->key <= InputKeyLeft))
         furi_message_queue_put(a->keys, e, 0);
 }
@@ -115,7 +127,7 @@ static void redraw(App* a) {
         break;
     }
     case Discover:
-        title = "Cast TVs";
+        title = a->waiting ? "Launching..." : "Cast TVs";
         if(!a->count) ROW(0, "%s", a->found ? "No TVs found" : "Searching...");
         for(int i = 0, start = a->choice > 3 ? a->choice - 3 : 0; i < 4 && start + i < a->count;
             i++) {
@@ -126,8 +138,16 @@ static void redraw(App* a) {
     case Remote:
         title = "TV remote";
         ROW(0, "%s / %s", a->mode, a->playing ? "active" : a->cast);
-        ROW(1, "D-pad + OK + Back");
-        ROW(2, "%s", a->last);
+        if(a->request) {
+            static const char* const descriptions[] = {
+                "",           "Pair P2",      "Forget P2", "Cancel pairing", "Sub-GHz sample",
+                "Choose MP3", "Choose SD app"};
+            ROW(1, "TV: %s", descriptions[a->request]);
+            ROW(2, "Hold OK to review");
+        } else {
+            ROW(1, "D-pad + OK + Back");
+            ROW(2, "%s", a->last);
+        }
         ROW(3, "Hold Back for menu");
         break;
     case Code:
@@ -161,6 +181,17 @@ static void redraw(App* a) {
             ROW(1, "P2 via ESP BLE");
         ROW(2, "OK pair  Left cancel");
         ROW(3, "Right forget  Up test");
+        break;
+    case Rssi:
+        title = "433.92 MHz RX";
+        if(a->readings) {
+            ROW(0, "RSSI %d dBm", a->rssi[0]);
+            if(a->readings > 1) ROW(1, "Prior %d dBm", a->rssi[1]);
+            if(a->readings > 2) ROW(2, "Prior %d dBm", a->rssi[2]);
+            if(expired(a->sampled, 15000)) ROW(0, "Stale %d dBm", a->rssi[0]);
+        } else
+            ROW(0, "Receive only");
+        ROW(3, "OK for one sample");
         break;
     case Survey:
         title = "Wi-Fi samples";
@@ -259,12 +290,25 @@ static void event(App* a, const FcJson* d) {
         COPY(a->cast, TEXT("cast"));
         COPY(a->ble, TEXT("ble"));
         if(*TEXT("mode")) COPY(a->mode, TEXT("mode"));
-        if(!a->wifi) a->count = 0;
+        if(!a->wifi) {
+            a->count = 0;
+            a->choice = 0;
+        }
+        if(!a->playing) a->request = None;
         if(a->playing && ((a->page == Code && *a->ticket) || (a->page == Discover && a->waiting))) {
             a->page = Remote;
             a->waiting = false;
             memset(a->ticket, 0, sizeof a->ticket);
             COPY(a->last, "Session active");
+        }
+    } else if(TYPE("state") && a->page == Remote) {
+        int focus = number(VALUE("focus"), 0, 9999, -1);
+        if(focus >= 0) snprintf(a->last, sizeof a->last, "%.13s #%d", TEXT("screen"), focus + 1);
+    } else if(TYPE("request") && a->page == Remote && a->playing) {
+        FcRequest r = fc_request(d);
+        if(r && !a->request) {
+            a->request = r;
+            a->requested = furi_get_tick();
         }
     } else if(TYPE("tv") && a->page == Discover) {
         int index = number(VALUE("index"), 0, MaxTvs - 1, -1);
@@ -314,6 +358,7 @@ static void event(App* a, const FcJson* d) {
 
 static void browse(App* a, FcBrowse action) {
     if(!fc_browse(&a->sd, action)) return;
+    if(a->sd.music) fc_command(a->client, FcTracks);
     if(fc_start(&a->tx, a->client, furi_get_tick(), a->sd.size,
                 a->sd.music ? NULL : a->sd.package.sha))
         a->page = Upload;
@@ -357,6 +402,9 @@ static void select_item(App* a) {
         a->page = Survey;
         fc_command(a->client, FcScan);
         break;
+    case SubGhz:
+        a->page = Rssi;
+        break;
     case Info:
         a->page = Diagnostics;
         fc_command(a->client, FcStatus);
@@ -375,8 +423,73 @@ static void launch(App* a, bool confirm) {
     fc_launch(a->client, a->choice, confirm);
 }
 
+static void sample(App* a) {
+    const uint32_t frequency = 433920000;
+    if(!furi_hal_region_is_frequency_allowed(frequency) ||
+       !furi_hal_subghz_is_frequency_valid(frequency)) {
+        message(a, "Region unavailable");
+        return;
+    }
+    if(!fc_confirm(a->sd.dialogs, "Receive only",
+                   a->playing ? "433.92 MHz RSSI\nSend one value to TV?"
+                              : "433.92 MHz RSSI\nLocal display only?",
+                   "Sample"))
+        return;
+    furi_hal_subghz_reset();
+    furi_hal_subghz_load_custom_preset(subghz_device_cc1101_preset_ook_270khz_async_regs);
+    furi_hal_subghz_set_frequency_and_path(frequency);
+    furi_hal_subghz_rx();
+    furi_delay_ms(12);
+    int rssi = (int)furi_hal_subghz_get_rssi();
+    furi_hal_subghz_idle();
+    furi_hal_subghz_sleep();
+    if(rssi < -140 || rssi > 0) {
+        message(a, "No valid reading");
+        return;
+    }
+    a->rssi[2] = a->rssi[1];
+    a->rssi[1] = a->rssi[0];
+    a->rssi[0] = rssi;
+    a->sampled = furi_get_tick();
+    a->readings++;
+    if(a->playing) fc_sample(a->client, rssi);
+    if(a->page == Remote) snprintf(a->last, sizeof a->last, "RSSI %d dBm", rssi);
+}
+
+static void pad_action(App* a, FcRequest action, bool from_tv) {
+    if(action == PairPad &&
+       fc_confirm(a->sd.dialogs, "Pair P2?", "Allow nearby pad\nfor 30 seconds", "Pair")) {
+        a->pair = furi_get_tick();
+        a->paired_window = true;
+        fc_command(a->client, FcPair);
+    } else if(action == ForgetPad &&
+              fc_confirm(a->sd.dialogs, "Forget P2?", "Remove saved pad", "Forget")) {
+        a->paired_window = false;
+        fc_command(a->client, FcForget);
+    } else if(action == CancelPair && (!from_tv || fc_confirm(a->sd.dialogs, "Cancel pairing?",
+                                                              "Close P2 window", "Cancel"))) {
+        a->paired_window = false;
+        fc_command(a->client, FcCancel);
+    }
+}
+
 static bool keypress(App* a, InputEvent e) {
     InputKey k = e.key;
+    if(k == InputKeyOk && e.type == InputTypeLong) {
+        if(a->page == Remote && a->playing && a->request && !expired(a->requested, 15000)) {
+            FcRequest r = a->request;
+            a->request = None;
+            if(r == Sample)
+                sample(a);
+            else if(r == Music)
+                browse(a, FcMusic);
+            else if(r == ChooseApp)
+                browse(a, FcInstalled);
+            else
+                pad_action(a, r, true);
+        }
+        return true;
+    }
     if(a->page == Remote && e.type != InputTypeLong) {
         static const FcKey keys[] = {
             [InputKeyUp] = FcUp,       [InputKeyDown] = FcDown, [InputKeyLeft] = FcLeft,
@@ -392,6 +505,7 @@ static bool keypress(App* a, InputEvent e) {
             memset(a->ticket, 0, sizeof a->ticket);
         }
         a->waiting = false;
+        a->request = None;
         a->page = Home;
         return true;
     }
@@ -418,20 +532,17 @@ static bool keypress(App* a, InputEvent e) {
             a->code[a->cursor] = '0' + (a->code[a->cursor] - '0' + (k == InputKeyUp ? 1 : 9)) % 10;
         if(k == InputKeyOk) fc_local(a->client, a->code);
         break;
+    case Rssi:
+        if(k == InputKeyOk) sample(a);
+        break;
     case Hub:
-        if(k == InputKeyOk &&
-           fc_confirm(a->sd.dialogs, "Pair P2?", "Allow nearby pad\nfor 30 seconds", "Pair")) {
-            a->pair = furi_get_tick();
-            a->paired_window = true;
-            fc_command(a->client, FcPair);
-        } else if(k == InputKeyLeft) {
-            a->paired_window = false;
-            fc_command(a->client, FcCancel);
-        } else if(k == InputKeyRight &&
-                  fc_confirm(a->sd.dialogs, "Forget P2?", "Remove saved pad", "Forget")) {
-            a->paired_window = false;
-            fc_command(a->client, FcForget);
-        } else if(k == InputKeyUp) {
+        if(k == InputKeyOk)
+            pad_action(a, PairPad, false);
+        else if(k == InputKeyLeft)
+            pad_action(a, CancelPair, false);
+        else if(k == InputKeyRight && e.type == InputTypeShort)
+            pad_action(a, ForgetPad, false);
+        else if(k == InputKeyUp) {
             a->page = Remote;
             COPY(a->last, "P1 Flipper input");
         }
@@ -453,6 +564,7 @@ static bool keypress(App* a, InputEvent e) {
 }
 
 static void tick(App* a) {
+    if(a->request && (a->page != Remote || expired(a->requested, 15000))) a->request = None;
     if(a->paired_window && expired(a->pair, 30000)) a->paired_window = false;
     if(a->page == Upload) {
         if(expired(a->tx.since, a->tx.music ? 65000 : 12000))

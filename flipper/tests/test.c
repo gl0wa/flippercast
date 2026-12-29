@@ -1,5 +1,7 @@
 #include "../client/wire.h"
-#include "../launcher/transfer.h"
+#include "../launcher/package.h"
+#include "../launcher/request.h"
+#include "../example/demo.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -106,6 +108,23 @@ int main(int argc, char** argv) {
     assert(fc_chunk(NULL, 17, data, 1) && strstr(sent, "\"data\":\"/w==\""));
     assert(fc_chunk(NULL, 17, data, 2) && strstr(sent, "\"data\":\"//8=\""));
     assert(fc_chunk(NULL, 17, data, 3) && strstr(sent, "\"data\":\"////\""));
+    assert(fc_sample(NULL, -87) && strstr(sent, "433920000") && strstr(sent, "-87"));
+    assert(!fc_sample(NULL, 1) && !fc_sample(NULL, -141));
+    assert(fc_command(NULL, FcTracks) && strstr(sent, "Selected MP3"));
+    assert(feed(&rx, "{\"v\":1,\"type\":\"request\",\"action\":\"pair\",\"player\":2}\n"));
+    assert(fc_request(&rx.event) == PairPad);
+    assert(feed(&rx, "{\"v\":1,\"type\":\"request\",\"action\":\"forget\",\"player\":1}\n"));
+    assert(fc_request(&rx.event) == None);
+    assert(feed(&rx, "{\"v\":1,\"type\":\"request\",\"action\":\"scan\",\"band\":\"subghz\"}\n"));
+    assert(fc_request(&rx.event) == Sample);
+    assert(feed(&rx, "{\"v\":1,\"type\":\"request\",\"action\":\"player\",\"command\":\"play\","
+                     "\"id\":\"/ext/example\"}\n"));
+    assert(fc_request(&rx.event) == None);
+    char copy[sizeof demo];
+    memcpy(copy, demo, sizeof demo);
+    FcJson doc;
+    FcPackage pkg = {0};
+    assert(fc_parse(&doc, copy, sizeof copy - 1) && fc_package(&doc, &pkg));
     transfers();
     puts("wire and transfer tests passed");
     return 0;

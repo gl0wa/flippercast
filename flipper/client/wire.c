@@ -35,9 +35,12 @@ static bool send_line(FcClient* c, char* frame, int n) {
     } while(0)
 
 bool fc_command(FcClient* c, FcCommand command) {
-    static const char* const names[] = {"status", "discover", "scan", "pair",
-                                        "cancel", "forget",   "stop", "abort"};
+    static const char* const names[] = {"status", "discover", "scan",  "pair",  "cancel",
+                                        "forget", "stop",     "abort", "tracks"};
     if((unsigned)command >= sizeof names / sizeof *names) return false;
+    if(command == FcTracks)
+        FRAME("{\"v\":1,\"type\":\"tracks\",\"tracks\":[{\"id\":\"selected\",\"title\":\"Selected "
+              "MP3\"}]}\n");
     FRAME("{\"v\":1,\"type\":\"%s\"}\n", names[command]);
 }
 
@@ -95,4 +98,10 @@ bool fc_end(FcClient* c, const char* hash) {
     if(!hash) FRAME("{\"v\":1,\"type\":\"end\"}\n");
     if(!digest(hash)) return false;
     FRAME("{\"v\":1,\"type\":\"end\",\"sha256\":\"%s\"}\n", hash);
+}
+
+bool fc_sample(FcClient* c, int rssi) {
+    if(rssi < -140 || rssi > 0) return false;
+    FRAME("{\"v\":1,\"type\":\"signal\",\"band\":\"subghz\",\"frequency\":433920000,\"rssi\":%d}\n",
+          rssi);
 }

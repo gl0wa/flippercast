@@ -2,17 +2,6 @@
 #include <stdio.h>
 #include <string.h>
 
-void fc_hash_finish(SHA256_CTX* ctx, char hex[65]) {
-    const char* digits = "0123456789abcdef";
-    uint8_t bytes[32];
-    sha256_final(ctx, bytes);
-    for(size_t i = 0; i < 32; i++) {
-        hex[2 * i] = digits[bytes[i] >> 4];
-        hex[2 * i + 1] = digits[bytes[i] & 15];
-    }
-    hex[64] = 0;
-}
-
 #define GET(obj, key) fc_get(d, obj, key)
 #define STR(obj, key) fc_str(GET(obj, key))
 #define IS(obj, key, val) (!strcmp(STR(obj, key), val))
