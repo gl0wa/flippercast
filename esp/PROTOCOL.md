@@ -81,7 +81,45 @@ until accepted or timed out. The one-hour bearer token lives in RAM.
 Stop revokes it. HTTP is plaintext. Keep the LAN isolated. Reprovision
 to switch modes. No settings are read back over either serial port.
 
-## SD transfers
+## Phone to Flipper SD through local Android TV
+
+Pair both the phone and bridge with the same TV. From the paired phone,
+POST `{"v":1,"type":"sd_offer","raw":"..."}` to `/api/message` with
+the exact UTF-8 package text. The TV holds one offer in RAM for 120 seconds
+and binds it to the originating phone and the paired bridge that polls it.
+The bridge forwards only the size and lowercase SHA-256 from `/api/poll`.
+An offer alone never fetches package data or writes the SD card.
+
+1. Select **Receive from phone** on the Flipper to issue the first `sd_get`.
+2. Each UART request goes to `/api/message` with the bridge's bearer token.
+   Each successful response supplies one `sd_data` at that byte offset,
+   with 1–240 bytes encoded in standard padded base64. Advance by the decoded
+   byte count. The bridge checks offset, digest identity, remaining capacity
+   and encoding. The total size must be 1–16384 bytes.
+3. Flipper verifies SHA-256 and validates the package. Review it and approve
+   installation on the Flipper. The Flipper reports `installed`, `rejected`
+   or `failed` to the TV through the bridge. Only the originating phone
+   sees `sdStatus` in `/api/state`, beginning with `pending`. A digest
+   checks integrity and does not establish a publisher's identity.
+
+Example UART exchange for the two bytes `{}`. This is invalid as a package,
+so the final status is `failed`.
+
+```jsonl
+{"v":1,"type":"sd_offer","size":2,"sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}
+{"v":1,"type":"sd_get","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","offset":0}
+{"v":1,"type":"sd_data","offset":0,"data":"e30="}
+{"v":1,"type":"sd_result","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","status":"failed"}
+```
+
+These four message types use only the Flipper UART and the paired local
+Android session. The ESP excludes offers and package bytes from USB
+diagnostics and rejects USB download requests. Invalid chunks, missing or
+expired offers and HTTP failures produce an `error` with code `sd_transfer`.
+After a lost connection, start a new offer once the previous one expires.
+Success for `sd_result` is silent.
+
+## Flipper SD to TV
 
 The sender waits for an `ack` with the exact next offset after begin and
 each chunk. Use standard padded base64 of 1–300 bytes per chunk. For a

@@ -16,6 +16,7 @@ int LocalTV::post(const char *path, const char *body, String *reply) {
   if (reply && (result == 200 || result == 202)) {
     if (http.getSize() <= 0 || http.getSize() > int(fc::limit)) return -1;
     *reply = http.getString();
+    if (reply->length() != size_t(http.getSize())) return -1;
   }
   http.end();
   return result;
@@ -61,8 +62,8 @@ bool LocalTV::poll(void (*onMessage)(const uint8_t *, size_t)) {
   return true;
 }
 
-bool LocalTV::send(const char *body) {
-  return playing() && post("/api/message", body) == 200;
+bool LocalTV::send(const char *body, String *reply) {
+  return playing() && post("/api/message", body, reply) == 200;
 }
 
 bool LocalTV::stop() {

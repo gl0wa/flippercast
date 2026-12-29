@@ -40,6 +40,16 @@ The S2 has no BLE. Other profiles include an experimental BLE central.
 All use the same 3 MiB application partition, even on larger flash parts.
 Compilation alone does not establish hardware support.
 
+## Receive a package from a phone
+
+In local mode pair the FlipperCast bridge and phone with the Android TV
+app. Offer a package from the phone, select **Receive from phone** on the Flipper,
+then review and approve the installation there. See the [transfer
+protocol](PROTOCOL.md#phone-to-flipper-sd-through-local-android-tv).
+The ESP buffers one response at a time. It never picks an SD path.
+Host tests exercise the relay with a simulated HTTP peer, including
+expired offers, interrupted downloads, bad offsets and malformed chunks.
+
 ## Reuse and licensing
 
 The entry point owns one sender and services both serial ports. Reuse

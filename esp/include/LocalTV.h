@@ -12,6 +12,6 @@ class LocalTV {
   bool pending() const { return ticket.length() != 0; }
   String pair(const char *code);
   bool poll(void (*onMessage)(const uint8_t *, size_t));
-  bool send(const char *body);
+  bool send(const char *body, String *reply = nullptr);
   bool stop();
 };

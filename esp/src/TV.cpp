@@ -26,6 +26,17 @@ bool send(const char *line) {
   return playing() && (settings.local() ? local.send(line) : cast.sendMessage(line));
 }
 
+bool postSd(const char *body, char *response) {
+  if (!settings.local() || !playing()) return false;
+  String reply;
+  if (!local.send(body, response ? &reply : nullptr)) return false;
+  if (response) {
+    if (reply.length() > limit || reply.length() != strlen(reply.c_str())) return false;
+    memcpy(response, reply.c_str(), reply.length() + 1);
+  }
+  return true;
+}
+
 const char *tvState() {
   if (!configured) return "setup";
   if (!network) return "offline";

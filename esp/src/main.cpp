@@ -2,6 +2,7 @@
 #include <Preferences.h>
 #include <esp_wifi.h>
 #include "Transfer.h"
+#include "SdRelay.h"
 #ifdef ATOMCAST_BLE
 #include "BlePad.h"
 #endif
@@ -19,6 +20,7 @@ bool configured = false;
 static Lines usbLines, uartLines;
 static Preferences store;
 static Transfer transfer(output, send);
+static SdRelay sd;
 static bool scanning, sendCapabilities;
 static uint32_t lastRemoteScan;
 static uint32_t scanStarted;
@@ -60,9 +62,13 @@ static void capabilities() {
 static const char *lastTV, *lastBLE;
 static bool lastNetwork;
 
-void output(const char *line) {
+static void flipperOnly(const char *line) {
   uart.print(line);
   uart.print('\n');
+}
+
+void output(const char *line) {
+  flipperOnly(line);
   if (Serial) Serial.println(line);
 }
 
@@ -123,6 +129,13 @@ void feedback(const uint8_t *bytes, size_t length) {
   StaticJsonDocument<640> doc;
   if (memchr(line, 0, length) || !parse(doc, line)) return;
   auto type = doc["type"];
+  if (type == "sd_offer" && settings.local() && playing()) {
+    if (!sd.offer(doc.as<JsonObjectConst>(), millis())) return error("sd_transfer");
+    char offer[160];
+    if (measureJson(doc) >= sizeof offer) return error("sd_transfer");
+    serializeJson(doc, offer);
+    return flipperOnly(offer);
+  }
   if (type == "ack" || type == "done" || type == "error") transfer.receipt(doc.as<JsonObjectConst>());
   else if (type == "ready" || type == "request" || type == "state") {
     if (type == "ready") sendCapabilities = true;
@@ -205,6 +218,11 @@ static void handle(char *line, bool usb) {
   auto type = obj["type"];
   if (type == "status") return status();
   if (type == "provision" && usb) return provision(obj);
+  if (type == "sd_get" || type == "sd_result") {
+    if (usb || !settings.local() || !playing() || !sd.request(obj, millis(), postSd, flipperOnly))
+      return error("sd_transfer");
+    return;
+  }
   if (type == "input") {
     const char *name = obj["key"] | "";
     if (!text(obj["key"], 1, 10) || !key(name)) return error("key");
@@ -271,6 +289,7 @@ void run() {
     sendCapabilities = false;
   }
   active = playing();
+  if (!active) sd.clear();
   transfer.poll(playing());
   pollScan();
 #ifdef ATOMCAST_BLE
