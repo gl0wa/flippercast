@@ -126,3 +126,10 @@ requests from the owned TV are rate limited. Sensitive TV requests
 including pairing and forget require a local command. S2 reports
 `unavailable`. BLE states include idle, pairing, connecting, connected,
 reconnecting, forgetting and failed.
+
+The USB helper checks `status.bridge` for `flippercast` before provisioning.
+For a paired local session the bridge polls `/api/poll` every 1.5 seconds
+for TV requests or focus state. A connected pad refreshes at least once
+per second while the main loop is responsive. Both modes send BLE status.
+Passive scans retain up to 96 AP records temporarily for aggregation.
+Failure includes the ESP-IDF driver code and error name.

@@ -52,3 +52,16 @@ connection work runs on its own FreeRTOS task.
 - [AtomCast](https://github.com/gl0wa/esp32-chromecast-game-experiment/tree/b54ba52d66f4f064b69e37fa8d7b415abab59951), MIT, supplied the adapted BlePad, Pad, HidPad and HID tests. See [license](LICENSE-AtomCast). No AtomCast credentials or bonds are imported. The TV can handle the legacy AtomCast namespace separately.
 - ArduinoJson 6.21.6 and XboxControllerNotificationParser 1.0.5 are MIT. NimBLE-Arduino 2.6.1 is Apache-2.0 with bundled component notices.
 - [Arduino-ESP32 2.0.17](https://github.com/espressif/arduino-esp32/tree/2.0.17) includes LGPL code and ESP-IDF components under their own licenses, including Espressif binary radio libraries. Rebuild with the pinned platform to relink. Review vendor terms before redistributing firmware. Hybrid also depends on proprietary Cast firmware and Google services.
+
+## USB setup
+
+Use the exact identified console port with the board detached from the
+Flipper. Close other monitors. With pyserial 3.5 installed, run
+`python3 esp/provision.py --port PORT --mode local` for Android or
+`python3 esp/provision.py --port PORT --mode hybrid` for Cast.
+The helper checks the bridge's status marker before prompting and hides
+all settings. The marker detects mistakes, it cannot authenticate malicious
+hardware. Re-run to change mode or network. NVS is readable by someone
+with physical access. Keep USB output private because Cast diagnostics
+can include session information. Pair on the TV as described in the
+[protocol](PROTOCOL.md).

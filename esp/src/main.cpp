@@ -1,5 +1,7 @@
 #include "Bridge.h"
 #include <Preferences.h>
+#include <atomic>
+#include <esp_wifi.h>
 #include "Transfer.h"
 #ifdef ATOMCAST_BLE
 #include "BlePad.h"
@@ -20,10 +22,49 @@ static Preferences store;
 static Transfer transfer(output, send);
 static bool scanning, sendCapabilities;
 static uint32_t lastRemoteScan;
+static Survey survey;
+static esp_err_t scanResult;
+static std::atomic<bool> scanReady{false};
+
+// Arduino-ESP32 2.0.17's scan wrapper leaves home_chan_dwell_time
+// uninitialized. A blocking IDF scan owns its results and has no Arduino
+// scan-complete callback. Keep it off the UART and Cast task.
+static void scanTask(void *) {
+  wifi_scan_config_t config{};
+  config.show_hidden = true;
+  config.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+  config.scan_time.passive = 150;
+  config.home_chan_dwell_time = 40;
+  survey = {};
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    scanResult = esp_wifi_scan_start(&config, true);
+    if (scanResult != ESP_ERR_WIFI_STATE) break;
+    delay(250);
+  }
+  if (scanResult == ESP_OK) {
+    uint16_t count = 0;
+    scanResult = esp_wifi_scan_get_ap_num(&count);
+    if (scanResult == ESP_OK && count) {
+      count = std::min(count, uint16_t(96));
+      auto records = new (std::nothrow) wifi_ap_record_t[count];
+      if (!records) scanResult = ESP_ERR_NO_MEM;
+      else {
+        scanResult = esp_wifi_scan_get_ap_records(&count, records);
+        if (scanResult == ESP_OK)
+          for (unsigned i = 0; i < count; ++i) survey.add(records[i].primary, records[i].rssi);
+        delete[] records;
+      }
+    }
+    esp_wifi_clear_ap_list();
+  }
+  scanReady = true;
+  vTaskDelete(nullptr);
+}
+
 static void scan() {
   if (scanning) return error("busy");
-  scanning = WiFi.scanNetworks(true, true, true, 180) == WIFI_SCAN_RUNNING;
-  if (!scanning) error("scan_failed");
+  scanning = xTaskCreate(scanTask, "fc-scan", 4096, nullptr, 1, nullptr) == pdPASS;
+  if (!scanning) error("scan_memory");
 }
 
 static void capabilities() {
@@ -80,6 +121,7 @@ void status() {
   StaticJsonDocument<512> doc;
   doc["v"] = 1;
   doc["type"] = "status";
+  doc["bridge"] = "flippercast";
   doc["wifi"] = lastNetwork = WiFi.isConnected();
   doc["configured"] = configured;
   doc["mode"] = !configured ? "setup" : settings.local() ? "local" : "hybrid";
@@ -92,6 +134,11 @@ void status() {
   doc["psram"] = ESP.getPsramSize();
   doc["stack"] = uxTaskGetStackHighWaterMark(nullptr);
   event(doc);
+  if (playing()) {
+    char message[96];
+    snprintf(message, sizeof message, R"({"v":1,"type":"status","ble":"%s"})", lastBLE);
+    send(message);
+  }
 }
 
 void feedback(const uint8_t *bytes, size_t length) {
@@ -115,14 +162,17 @@ void feedback(const uint8_t *bytes, size_t length) {
 }
 
 static void pollScan() {
-  if (!scanning) return;
-  int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_RUNNING) return;
+  if (!scanning || !scanReady.exchange(false)) return;
   scanning = false;
-  Survey survey;
-  for (int i = 0; i < n && i < 256; ++i) survey.add(WiFi.channel(i), WiFi.RSSI(i));
-  WiFi.scanDelete();
-  if (n < 0) return error("scan_failed");
+  if (scanResult != ESP_OK) {
+    StaticJsonDocument<192> failure;
+    failure["v"] = 1;
+    failure["type"] = "error";
+    failure["code"] = "scan_failed";
+    failure["message"] = esp_err_to_name(scanResult);
+    failure["driver"] = int(scanResult);
+    return event(failure);
+  }
   StaticJsonDocument<1536> doc;
   doc["v"] = 1;
   doc["type"] = "signal";
@@ -134,7 +184,7 @@ static void pollScan() {
 
 #ifdef ATOMCAST_BLE
 static void pollPad() {
-  static uint32_t last;
+  static uint32_t last, lastSent;
   static Pad sent{};
   static bool wasPlaying;
   if (millis() - last < (settings.local() ? 100u : 25u)) return;
@@ -144,7 +194,12 @@ static void pollPad() {
       sent.lx != p.lx || sent.ly != p.ly || sent.rx != p.rx || sent.ry != p.ry;
   bool joined = !wasPlaying && playing();
   wasPlaying = playing();
-  if (!changed && !(joined && p.connected)) return;
+  // The TV marks a silent slot stale after three seconds. A held direction
+  // needs samples for repeat even when no new HID notification arrives.
+  const bool held = abs(p.lx) > 550 || abs(p.ly) > 550;
+  const bool refresh = millis() - lastSent >= (held ? 200u : 1000u);
+  if (!changed && !(p.connected && (joined || refresh))) return;
+  lastSent = millis();
   sent = p;
   StaticJsonDocument<320> doc;
   doc["v"] = 1;

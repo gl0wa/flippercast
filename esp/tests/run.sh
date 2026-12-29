@@ -13,4 +13,5 @@ c++ "${flags[@]}" -Itests/stubs tests/transfer.cpp -lmbedcrypto -o "$out/transfe
 "$out/hid"
 "$out/protocol"
 "$out/transfer"
+python3 -m unittest discover -s tests
 echo "HID, UART, provisioning, passive survey, media window and transfer tests passed."

@@ -14,7 +14,7 @@ int LocalTV::post(const char *path, const char *body, String *reply) {
   int result = http.POST((uint8_t *)body, strlen(body));
   if (result == 401) token.clear();
   if (reply && (result == 200 || result == 202)) {
-    if (http.getSize() <= 0 || http.getSize() > 384) return -1;
+    if (http.getSize() <= 0 || http.getSize() > int(fc::limit)) return -1;
     *reply = http.getString();
   }
   http.end();
@@ -34,9 +34,21 @@ String LocalTV::pair(const char *code) {
   return ticket.substring(0, 6);
 }
 
-bool LocalTV::poll() {
-  if (!pending() || millis() - last < 1500) return true;
+bool LocalTV::poll(void (*onMessage)(const uint8_t *, size_t)) {
+  if (millis() - last < 1500) return true;
   last = millis();
+  if (!pending()) {
+    if (!playing()) {
+      token.clear();
+      return true;
+    }
+    String reply;
+    int status = post("/api/poll", "{}", &reply);
+    if (status == 200) onMessage((const uint8_t *)reply.c_str(), reply.length());
+    // Back off on transport failure so a missing TV cannot block every iteration.
+    if (status < 0) last = millis();
+    return status != 401;
+  }
   String body = "{\"ticket\":\"" + ticket + "\"}";
   String reply;
   int status = millis() - started < 60000 ? post("/api/status", body.c_str(), &reply) : -1;

@@ -11,7 +11,7 @@ class LocalTV {
   bool playing() const { return token.length() == 32 && millis() - started < 3600000; }
   bool pending() const { return ticket.length() != 0; }
   String pair(const char *code);
-  bool poll();
+  bool poll(void (*onMessage)(const uint8_t *, size_t));
   bool send(const char *body);
   bool stop();
 };

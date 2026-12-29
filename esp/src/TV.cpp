@@ -33,7 +33,7 @@ const char *tvState() {
   if (settings.local()) return local.pending() ? "pending" : "local";
   if (cast.busy()) return cast.playing() ? "stopping" : "launching";
   if (confirming) return "replace";
-  if (requested || cast.connected() && !cast.hasStatus()) return "connecting";
+  if (requested || (cast.connected() && !cast.hasStatus())) return "connecting";
   if (!cast.connected() && cast.playing()) return "reconnecting";
   return "idle";
 }
@@ -163,7 +163,7 @@ void pollTV() {
   }
   network = true;
   if (settings.local()) {
-    if (!local.poll()) error("pair_failed");
+    if (!local.poll(feedback)) error("pair_failed");
     return;
   }
   if (!cast.connected() && (requested || cast.playing()) && int32_t(millis() - retry) >= 0) {
