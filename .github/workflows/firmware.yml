@@ -1,0 +1,37 @@
+name: Flipper BLE discovery experiment
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware.yml'
+      - 'docs/ble.md'
+  pull_request:
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware.yml'
+      - 'docs/ble.md'
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Test parser and build verified f7 updater with BLE Full
+        run: firmware/build.sh
+      - name: Check packaged hashes
+        working-directory: firmware/out
+        run: shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: experimental-f7-ble-full-${{ github.sha }}
+          path: firmware/out/
+          if-no-files-found: error
+          compression-level: 0
