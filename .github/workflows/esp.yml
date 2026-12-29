@@ -1,0 +1,63 @@
+name: ESP bridge
+on:
+  workflow_dispatch:
+  push:
+    paths: ['esp/**', 'installer/flash.py', '.github/workflows/esp.yml']
+  pull_request:
+    paths: ['esp/**', 'installer/flash.py', '.github/workflows/esp.yml']
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [flipper-s2, wroom, s3-n8, s3-n16r8, atoms3, atoms3-lite, xiao-c3, xiao-s3, supermini-c3]
+    env:
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install PlatformIO and build firmware
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pio"
+          source "$RUNNER_TEMP/pio/bin/activate"
+          pip install platformio==6.2.0
+          pio run -d esp -e "$PROFILE"
+          pio pkg list -d esp -e "$PROFILE" | tee "$RUNNER_TEMP/packages.txt"
+      - name: Check protocol, transfers and HID decoder on host
+        if: matrix.profile == 'flipper-s2'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmbedtls-dev
+          esp/tests/run.sh "$PROFILE"
+      - name: Package images and verify installer checks
+        run: |
+          dest="dist/$PROFILE"
+          python3 installer/flash.py pack "$PROFILE" "$dest"
+          digest=$(sha256sum "$dest/manifest.json" | cut -d' ' -f1)
+          python3 installer/flash.py check "$PROFILE" "$dest" --sha256 "$digest"
+          echo "### $PROFILE · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "manifest.json SHA-256 \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "$GITHUB_REPOSITORY $GITHUB_SHA $PROFILE"
+            echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "PlatformIO 6.2.0"
+            cat "$RUNNER_TEMP/packages.txt"
+          } > "$dest/build.txt"
+          cp LICENSE esp/LICENSE-AtomCast esp/README.md esp/PROTOCOL.md "$dest"
+          for file in esp/.pio/libdeps/"$PROFILE"/*/{LICENSE,LICENSE.txt,NOTICE}; do
+            if test -f "$file"; then
+              cp "$file" "$dest/$(basename "$(dirname "$file")")-$(basename "$file")"
+            fi
+          done
+          (cd "$dest" && sha256sum *.bin manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: esp-${{ matrix.profile }}-${{ github.sha }}
+          path: dist/${{ matrix.profile }}/
+          if-no-files-found: error
