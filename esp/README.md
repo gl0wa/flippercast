@@ -14,7 +14,7 @@ esp/tests/run.sh flipper-s2
 python3 installer/flash.py pack flipper-s2 dist/flipper-s2
 ```
 
-The host tests use C++14 and libmbedcrypto (Ubuntu libmbedtls-dev or
+The host tests use C17, C++14 and libmbedcrypto (Ubuntu libmbedtls-dev or
 Homebrew mbedtls@3). Replace the environment in all commands to build
 another target. The public ESP bridge workflow builds one artifact per
 profile, including the four images, SHA-256 manifest, dependency list,
@@ -49,6 +49,9 @@ protocol](PROTOCOL.md#phone-to-flipper-sd-through-local-android-tv).
 The ESP buffers one response at a time. It never picks an SD path.
 Host tests exercise the relay with a simulated HTTP peer, including
 expired offers, interrupted downloads, bad offsets and malformed chunks.
+A second test links the production Flipper UART client and inbox to the ESP
+relay, verifies the example FAP package byte for byte and repeats at 16 KiB.
+These tests do not write to SD or open a serial port.
 
 ## Reuse and licensing
 

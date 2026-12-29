@@ -11,6 +11,11 @@ if [[ -d /opt/homebrew/opt/mbedtls@3 ]]; then
 fi
 c++ "${flags[@]}" -Itests/stubs tests/transfer.cpp -lmbedcrypto -o "$out/transfer"
 c++ "${flags[@]}" tests/sd-relay.cpp -lmbedcrypto -o "$out/sd-relay"
+for source in ../flipper/{client/{json,wire,transfer},vendor/sha256,launcher/{package,inbox}}.c; do
+  cc -std=c17 -Wall -Wextra -Werror -c "$source" -o "$out/$(basename "$source").o"
+done
+c++ "${flags[@]}" -I../flipper tests/flipper-sd.cpp "$out"/*.o -lmbedcrypto -o "$out/flipper-sd"
+"$out/flipper-sd"
 "$out/sd-relay"
 "$out/hid"
 "$out/protocol"
