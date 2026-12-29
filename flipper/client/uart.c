@@ -9,6 +9,7 @@ struct FcClient {
     FcReceiver rx;
     volatile uint32_t overruns;
     uint32_t seen;
+    bool syncing;
 };
 
 static void receive_irq(FuriHalSerialHandle* serial, FuriHalSerialRxEvent event, void* context) {
@@ -34,6 +35,7 @@ FcClient* fc_open(void) {
     // Expansion detection can leave a partial line on a live bridge.
     // End it before the first command so the status request is independent.
     furi_hal_serial_async_rx_start(c->serial, receive_irq, c, true);
+    c->syncing = true;
     fc_write(c, "\n", 1);
     return c;
 }
@@ -64,7 +66,20 @@ const FcJson* fc_poll(FcClient* c) {
             c->rx.discard = true;
             continue;
         }
-        if(fc_receive(&c->rx, b)) return &c->rx.event;
+        if(!fc_receive(&c->rx, b)) continue;
+        const FcJson* doc = &c->rx.event;
+        if(c->syncing) {
+            const FcNode* root = doc->nodes + 1;
+            const char* type = fc_str(fc_get(doc, root, "type"));
+            // State polls may arrive before the first status. Suppress only
+            // the framing error produced by ending the expansion probe.
+            if(!strcmp(type, "error") && !strcmp(fc_str(fc_get(doc, root, "code")), "frame")) {
+                c->syncing = false;
+                continue;
+            }
+            if(!strcmp(type, "status")) c->syncing = false;
+        }
+        return doc;
     }
     return NULL;
 }
