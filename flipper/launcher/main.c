@@ -327,6 +327,9 @@ static void survey(App* a, const FcJson* d, const FcNode* channels) {
 static void event(App* a, const FcJson* d) {
     const FcNode* root = d->nodes + 1;
     const char* type = TEXT("type");
+    // The bridge may report the discarded expansion probe before status.
+    if(!a->events && a->page == Home && TYPE("error") && !strcmp(TEXT("code"), "frame"))
+        return;
     a->events++;
     a->last_rx = furi_get_tick();
     if(TYPE("status")) {

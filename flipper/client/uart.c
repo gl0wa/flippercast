@@ -31,7 +31,10 @@ FcClient* fc_open(void) {
     }
     c->stream = furi_stream_buffer_alloc(2048, 1);
     furi_hal_serial_init(c->serial, 115200);
+    // Expansion detection can leave a partial line on a live bridge.
+    // End it before the first command so the status request is independent.
     furi_hal_serial_async_rx_start(c->serial, receive_irq, c, true);
+    fc_write(c, "\n", 1);
     return c;
 }
 
