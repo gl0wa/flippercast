@@ -1,6 +1,5 @@
 #include "Bridge.h"
 #include <Preferences.h>
-#include <atomic>
 #include <esp_wifi.h>
 #include "Transfer.h"
 #ifdef ATOMCAST_BLE
@@ -22,49 +21,24 @@ static Preferences store;
 static Transfer transfer(output, send);
 static bool scanning, sendCapabilities;
 static uint32_t lastRemoteScan;
-static Survey survey;
-static esp_err_t scanResult;
-static std::atomic<bool> scanReady{false};
+static uint32_t scanStarted;
 
-// Arduino-ESP32 2.0.17's scan wrapper leaves home_chan_dwell_time
-// uninitialized. A blocking IDF scan owns its results and has no Arduino
-// scan-complete callback. Keep it off the UART and Cast task.
-static void scanTask(void *) {
+// Arduino's event handler drains the IDF records on SCAN_DONE. Use only
+// that result store, even when starting the scan ourselves to initialize
+// all IDF timing fields. Never send SSIDs, BSSIDs, or captured frames.
+static void scan() {
+  if (scanning) return error("busy");
+  if (!WiFi.isConnected()) return error("offline");
+  WiFi.scanDelete();
   wifi_scan_config_t config{};
   config.show_hidden = true;
   config.scan_type = WIFI_SCAN_TYPE_PASSIVE;
-  config.scan_time.passive = 150;
+  config.scan_time.passive = 180;
   config.home_chan_dwell_time = 40;
-  survey = {};
-  for (int attempt = 0; attempt < 3; ++attempt) {
-    scanResult = esp_wifi_scan_start(&config, true);
-    if (scanResult != ESP_ERR_WIFI_STATE) break;
-    delay(250);
-  }
-  if (scanResult == ESP_OK) {
-    uint16_t count = 0;
-    scanResult = esp_wifi_scan_get_ap_num(&count);
-    if (scanResult == ESP_OK && count) {
-      count = std::min(count, uint16_t(96));
-      auto records = new (std::nothrow) wifi_ap_record_t[count];
-      if (!records) scanResult = ESP_ERR_NO_MEM;
-      else {
-        scanResult = esp_wifi_scan_get_ap_records(&count, records);
-        if (scanResult == ESP_OK)
-          for (unsigned i = 0; i < count; ++i) survey.add(records[i].primary, records[i].rssi);
-        delete[] records;
-      }
-    }
-    esp_wifi_clear_ap_list();
-  }
-  scanReady = true;
-  vTaskDelete(nullptr);
-}
-
-static void scan() {
-  if (scanning) return error("busy");
-  scanning = xTaskCreate(scanTask, "fc-scan", 4096, nullptr, 1, nullptr) == pdPASS;
-  if (!scanning) error("scan_memory");
+  esp_err_t result = esp_wifi_scan_start(&config, false);
+  if (result != ESP_OK) return error(result == ESP_ERR_WIFI_STATE ? "busy" : "scan_failed");
+  scanStarted = millis();
+  scanning = true;
 }
 
 static void capabilities() {
@@ -162,17 +136,18 @@ void feedback(const uint8_t *bytes, size_t length) {
 }
 
 static void pollScan() {
-  if (!scanning || !scanReady.exchange(false)) return;
+  if (!scanning) return;
+  int count = WiFi.scanComplete();
+  if (count < 0 && millis() - scanStarted < 9000) return;
   scanning = false;
-  if (scanResult != ESP_OK) {
-    StaticJsonDocument<192> failure;
-    failure["v"] = 1;
-    failure["type"] = "error";
-    failure["code"] = "scan_failed";
-    failure["message"] = esp_err_to_name(scanResult);
-    failure["driver"] = int(scanResult);
-    return event(failure);
+  if (count < 0) {
+    esp_wifi_scan_stop();
+    WiFi.scanDelete();
+    return error("scan_timeout");
   }
+  Survey survey;
+  for (int i = 0; i < count && i < 255; ++i) survey.add(WiFi.channel(i), WiFi.RSSI(i));
+  WiFi.scanDelete();
   StaticJsonDocument<1536> doc;
   doc["v"] = 1;
   doc["type"] = "signal";

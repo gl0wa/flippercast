@@ -191,7 +191,7 @@ void pollTV() {
     return;
   }
   if (pending && !cast.busy() && cast.status() != "Ready" && cast.status() != "Connected")
-    error("cast_failed");
+    error(cast.status() == "NOT_FOUND" ? "app_not_found" : "cast_failed");
   if (confirming && (confirmSession != cast.sessionId() || millis() - confirmAt > 6000)) confirming = false;
   if (requested && cast.hasStatus()) launch(false);
   if (!playing()) greeted = false;
