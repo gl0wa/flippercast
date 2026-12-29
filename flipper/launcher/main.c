@@ -1,0 +1,529 @@
+#include "sd.h"
+#include "transfer.h"
+#include <gui/gui.h>
+#include <input/input.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { MaxTvs = 8, RowWidth = 32 };
+typedef enum {
+    Home,
+    Remote,
+    Discover,
+    Code,
+    Replace,
+    Hub,
+    Diagnostics,
+    Survey,
+    Upload,
+    Message
+} Page;
+typedef enum {
+    Control,
+    Find,
+    Local,
+    Installed,
+    Install,
+    Audio,
+    Controller,
+    Wireless,
+    Info,
+    Stop,
+    ItemCount
+} Item;
+static const char* const items[ItemCount] = {
+    "TV remote",  "Find Cast TVs",  "Pair local TV", "Installed apps", "Install from SD",
+    "Stream MP3", "Controller hub", "Wi-Fi survey",  "Diagnostics",    "Stop session"};
+
+typedef struct {
+    char title[RowWidth];
+    char row[4][RowWidth];
+    int selected;
+    bool online;
+} Screen;
+
+typedef struct {
+    FcClient* client;
+    FuriMessageQueue* keys;
+    FuriMutex* lock;
+    Screen screen;
+    ViewPort* port;
+    FcSD sd;
+    FcTransfer tx;
+    Page page;
+    unsigned item;
+    char tv[MaxTvs][RowWidth];
+    int choice, count;
+    char code[7], ticket[7];
+    unsigned cursor;
+    char mode[12], cast[16], ble[16], last[RowWidth];
+    bool wifi, playing, found, pad, waiting;
+    int x, y, buttons;
+    int aps, peak, channel;
+    uint32_t last_rx, last_query, launched, replace, pair, signal;
+    bool paired_window;
+    unsigned events;
+} App;
+
+static void draw(Canvas* canvas, void* context) {
+    App* a = context;
+    furi_mutex_acquire(a->lock, FuriWaitForever);
+    Screen s = a->screen;
+    furi_mutex_release(a->lock);
+    canvas_clear(canvas);
+    canvas_set_font(canvas, FontPrimary);
+    canvas_draw_str(canvas, 2, 10, s.title);
+    if(s.online)
+        canvas_draw_disc(canvas, 122, 6, 3);
+    else
+        canvas_draw_circle(canvas, 122, 6, 3);
+    canvas_draw_line(canvas, 0, 13, 127, 13);
+    canvas_set_font(canvas, FontSecondary);
+    for(int i = 0; i < 4; i++) {
+        int y = 15 + i * 12;
+        if(s.selected == i) {
+            canvas_draw_rbox(canvas, 0, y, 128, 12, 3);
+            canvas_set_color(canvas, ColorWhite);
+        }
+        canvas_draw_str(canvas, 4, y + 10, s.row[i]);
+        canvas_set_color(canvas, ColorBlack);
+    }
+}
+
+static void input(InputEvent* e, void* context) {
+    App* a = context;
+    if(e->type == InputTypeShort || (e->type == InputTypeLong && e->key == InputKeyBack) ||
+       (e->type == InputTypeRepeat && e->key <= InputKeyLeft))
+        furi_message_queue_put(a->keys, e, 0);
+}
+
+static bool expired(uint32_t since, uint32_t ms) {
+    return furi_get_tick() - since >= furi_ms_to_ticks(ms);
+}
+
+#define ROW(n, ...) snprintf(s.row[n], RowWidth, __VA_ARGS__)
+
+static void redraw(App* a) {
+    Screen s = {.selected = -1, .online = a->events && !expired(a->last_rx, 10000)};
+    const char* title = "FlipperCast";
+    switch(a->page) {
+    case Home: {
+        int start = a->item > 3 ? a->item - 3 : 0;
+        s.selected = a->item - start;
+        for(int i = 0; i < 4; i++)
+            ROW(i, "%s", items[start + i]);
+        break;
+    }
+    case Discover:
+        title = "Cast TVs";
+        if(!a->count) ROW(0, "%s", a->found ? "No TVs found" : "Searching...");
+        for(int i = 0, start = a->choice > 3 ? a->choice - 3 : 0; i < 4 && start + i < a->count;
+            i++) {
+            ROW(i, "%s", a->tv[start + i]);
+            if(start + i == a->choice) s.selected = i;
+        }
+        break;
+    case Remote:
+        title = "TV remote";
+        ROW(0, "%s / %s", a->mode, a->playing ? "active" : a->cast);
+        ROW(1, "D-pad + OK + Back");
+        ROW(2, "%s", a->last);
+        ROW(3, "Hold Back for menu");
+        break;
+    case Code:
+        title = "Local TV code";
+        if(*a->ticket) {
+            ROW(0, "Match ticket on TV");
+            ROW(1, "%s", a->ticket);
+            ROW(2, "Confirm on TV");
+        } else {
+            ROW(0, "Up/down to change");
+            for(unsigned i = 0; i < 6; i++)
+                snprintf(&s.row[1][i * 3], 4, i == a->cursor ? "[%c]" : " %c ", a->code[i]);
+            ROW(2, "Left/right to move");
+            ROW(3, "OK to pair");
+        }
+        break;
+    case Replace:
+        title = "TV in use";
+        ROW(0, "Replace current app?");
+        ROW(2, "OK to confirm");
+        ROW(3, "Back to cancel");
+        break;
+    case Hub:
+        title = "Controller hub";
+        ROW(0, "P1 Flipper  P2 %s", a->pad ? "live" : a->ble);
+        if(a->pad) {
+            ROW(1, "X%d Y%d Keys %X", a->x, a->y, a->buttons);
+        } else if(a->paired_window) {
+            ROW(1, "Pairing... %lus", 30UL - (furi_get_tick() - a->pair) / furi_ms_to_ticks(1000));
+        } else
+            ROW(1, "P2 via ESP BLE");
+        ROW(2, "OK pair  Left cancel");
+        ROW(3, "Right forget  Up test");
+        break;
+    case Survey:
+        title = "Wi-Fi samples";
+        if(a->signal) {
+            ROW(0, "%d APs / strongest", a->aps);
+            if(a->aps) ROW(1, "Ch %d   %d dBm", a->channel, a->peak);
+            ROW(2, "%s", expired(a->signal, 15000) ? "Stale sample" : "Passive scan");
+        } else
+            ROW(0, "Waiting for board");
+        ROW(3, "OK to scan again");
+        break;
+    case Diagnostics:
+        title = "Diagnostics";
+        ROW(0, "UART %s  drop %lu", s.online ? "live" : "idle",
+            (unsigned long)fc_dropped(a->client));
+        ROW(1, "%s / Wi-Fi %s", a->mode, a->wifi ? "on" : "off");
+        ROW(2, "TV %.10s BLE %.8s", a->cast, a->ble);
+        ROW(3, "%lu KB free / OK poll", (unsigned long)memmgr_get_free_heap() / 1024);
+        break;
+    case Upload:
+        title = a->tx.music ? "MP3 to TV" : "Sending app";
+        ROW(0, "%lu / %lu KB", (unsigned long)a->tx.sent / 1024, (unsigned long)a->tx.size / 1024);
+        ROW(1, "%lu%% sent", (unsigned long)(((uint64_t)a->tx.sent * 100) / a->tx.size));
+        ROW(2, "%s",
+            a->tx.ending  ? "Finishing..."
+            : a->tx.music ? "Check TV for prompt"
+                          : "Waiting for ACK");
+        ROW(3, "Back to abort");
+        break;
+    case Message:
+        ROW(0, "%s", a->last);
+        ROW(2, "OK for diagnostics");
+        ROW(3, "Back for menu");
+        break;
+    }
+    snprintf(s.title, sizeof s.title, "%s", title);
+    furi_mutex_acquire(a->lock, FuriWaitForever);
+    a->screen = s;
+    furi_mutex_release(a->lock);
+    view_port_update(a->port);
+}
+
+static void message(App* a, const char* text) {
+    snprintf(a->last, sizeof a->last, "%s", text);
+    a->page = Message;
+}
+
+static void finish(App* a, bool success, const char* text) {
+    if(!success) fc_command(a->client, FcAbort);
+    storage_file_close(a->sd.file);
+    message(a, text);
+    if(success) a->page = Remote;
+}
+
+static bool read_bytes(void* file, uint8_t* data, size_t n) {
+    return storage_file_read(file, data, n) == n;
+}
+
+static int number(const FcNode* n, int min, int max, int fallback) {
+    int64_t x;
+    return fc_number(n, &x) && x >= min && x <= max ? (int)x : fallback;
+}
+
+static void survey(App* a, const FcJson* d, const FcNode* channels) {
+    if(channels->kind != '[') return;
+    a->aps = 0;
+    a->peak = -128;
+    FC_EACH(d, v, channels) {
+        if(v->kind != '[' || v->next - (v - d->nodes) != 4) continue;
+        int ch = number(v + 1, 1, 14, 0);
+        int aps = number(v + 2, 1, 255, 0);
+        int rssi = number(v + 3, -127, 0, -128);
+        if(!ch || !aps || rssi == -128) continue;
+        a->aps += aps;
+        if(rssi > a->peak) {
+            a->peak = rssi;
+            a->channel = ch;
+        }
+    }
+    a->signal = furi_get_tick();
+}
+
+#define VALUE(k) fc_get(d, root, k)
+#define TEXT(k) fc_str(VALUE(k))
+#define TYPE(t) (!strcmp(type, t))
+#define COPY(dest, src) snprintf(dest, sizeof(dest), "%s", src)
+
+static void event(App* a, const FcJson* d) {
+    const FcNode* root = d->nodes + 1;
+    const char* type = TEXT("type");
+    a->events++;
+    a->last_rx = furi_get_tick();
+    if(TYPE("status")) {
+        a->wifi = VALUE("wifi")->kind == 't';
+        a->playing = VALUE("playing")->kind == 't';
+        COPY(a->cast, TEXT("cast"));
+        COPY(a->ble, TEXT("ble"));
+        if(*TEXT("mode")) COPY(a->mode, TEXT("mode"));
+        if(!a->wifi) a->count = 0;
+        if(a->playing && ((a->page == Code && *a->ticket) || (a->page == Discover && a->waiting))) {
+            a->page = Remote;
+            a->waiting = false;
+            memset(a->ticket, 0, sizeof a->ticket);
+            COPY(a->last, "Session active");
+        }
+    } else if(TYPE("tv") && a->page == Discover) {
+        int index = number(VALUE("index"), 0, MaxTvs - 1, -1);
+        if(index >= 0 && index <= a->count && *TEXT("name")) {
+            COPY(a->tv[index], TEXT("name"));
+            if(index == a->count) a->count++;
+        }
+    } else if(TYPE("discovered"))
+        a->found = true;
+    else if(TYPE("pending") && a->page == Code && strlen(TEXT("ticket")) == 6) {
+        COPY(a->ticket, TEXT("ticket"));
+        memset(a->code, 0, sizeof a->code);
+    } else if(TYPE("signal") && !strcmp(TEXT("band"), "wifi"))
+        survey(a, d, VALUE("channels"));
+    else if(TYPE("pad") && number(VALUE("player"), 1, 4, 0) == 2) {
+        a->pad = VALUE("connected")->kind == 't';
+        if(a->pad) a->paired_window = false;
+        const FcNode* axes = VALUE("axes");
+        if(axes->kind == '[' && axes->next - (axes - d->nodes) >= 3) {
+            a->x = number(axes + 1, -1000, 1000, 0);
+            a->y = number(axes + 2, -1000, 1000, 0);
+        }
+        a->buttons = number(VALUE("buttons"), 0, 65535, 0);
+    } else if(TYPE("error")) {
+        const char* code = *TEXT("code") ? TEXT("code") : "Bridge error";
+        if(a->page == Upload)
+            finish(a, false, code);
+        else if(a->page == Discover && a->waiting && !strcmp(code, "replace")) {
+            a->page = Replace;
+            a->replace = furi_get_tick();
+        } else
+            message(a, !strcmp(code, "no_ble") ? "No BLE on this board" : code);
+        a->waiting = false;
+        a->paired_window = false;
+    } else if(a->page == Upload) {
+        if(TYPE("ack")) {
+            int64_t offset;
+            if(!fc_number(VALUE("offset"), &offset) ||
+               !fc_ack(&a->tx, a->client, furi_get_tick(), offset, read_bytes, a->sd.file))
+                finish(a, false, "SD or offset error");
+        } else if(TYPE("done")) {
+            bool ok = fc_complete(&a->tx);
+            finish(a, ok, ok ? "Sent. Check TV" : "Early completion");
+        }
+    }
+}
+
+static void browse(App* a, FcBrowse action) {
+    if(!fc_browse(&a->sd, action)) return;
+    if(fc_start(&a->tx, a->client, furi_get_tick(), a->sd.size,
+                a->sd.music ? NULL : a->sd.package.sha))
+        a->page = Upload;
+    else
+        finish(a, false, "Cannot start");
+}
+
+static void select_item(App* a) {
+    switch(a->item) {
+    case Control:
+        a->page = Remote;
+        COPY(a->last, "");
+        break;
+    case Find:
+        a->page = Discover;
+        a->choice = a->count = 0;
+        a->found = false;
+        a->waiting = false;
+        fc_command(a->client, FcDiscover);
+        break;
+    case Local:
+        a->cursor = 0;
+        a->page = Code;
+        COPY(a->code, "000000");
+        memset(a->ticket, 0, sizeof a->ticket);
+        break;
+    case Installed:
+        browse(a, FcInstalled);
+        break;
+    case Install:
+        browse(a, FcInstall);
+        break;
+    case Audio:
+        browse(a, FcMusic);
+        break;
+    case Controller:
+        a->page = Hub;
+        fc_command(a->client, FcStatus);
+        break;
+    case Wireless:
+        a->page = Survey;
+        fc_command(a->client, FcScan);
+        break;
+    case Info:
+        a->page = Diagnostics;
+        fc_command(a->client, FcStatus);
+        break;
+    case Stop:
+        if(fc_confirm(a->sd.dialogs, "Stop TV?", "End owned session", "Stop"))
+            fc_command(a->client, FcStop);
+        break;
+    }
+}
+
+static void launch(App* a, bool confirm) {
+    a->waiting = true;
+    a->launched = furi_get_tick();
+    a->page = Discover;
+    fc_launch(a->client, a->choice, confirm);
+}
+
+static bool keypress(App* a, InputEvent e) {
+    InputKey k = e.key;
+    if(a->page == Remote && e.type != InputTypeLong) {
+        static const FcKey keys[] = {
+            [InputKeyUp] = FcUp,       [InputKeyDown] = FcDown, [InputKeyLeft] = FcLeft,
+            [InputKeyRight] = FcRight, [InputKeyOk] = FcOk,     [InputKeyBack] = FcBack};
+        if((unsigned)k < COUNT_OF(keys)) fc_input(a->client, keys[k]);
+        return true;
+    }
+    if(k == InputKeyBack) {
+        if(a->page == Home) return false;
+        if(a->page == Upload) finish(a, false, "Cancelled");
+        if(a->page == Code) {
+            memset(a->code, 0, sizeof a->code);
+            memset(a->ticket, 0, sizeof a->ticket);
+        }
+        a->waiting = false;
+        a->page = Home;
+        return true;
+    }
+    switch(a->page) {
+    case Home:
+        if(k == InputKeyDown) a->item = (a->item + 1) % ItemCount;
+        if(k == InputKeyUp) a->item = (a->item + ItemCount - 1) % ItemCount;
+        if(k == InputKeyOk) select_item(a);
+        break;
+    case Discover:
+        if(!a->count || a->waiting) break;
+        if(k == InputKeyDown) a->choice = (a->choice + 1) % a->count;
+        if(k == InputKeyUp) a->choice = (a->choice + a->count - 1) % a->count;
+        if(k == InputKeyOk) launch(a, false);
+        break;
+    case Replace:
+        if(k == InputKeyOk && !expired(a->replace, 5500)) launch(a, true);
+        break;
+    case Code:
+        if(*a->ticket) break;
+        if(k == InputKeyRight) a->cursor = (a->cursor + 1) % 6;
+        if(k == InputKeyLeft) a->cursor = (a->cursor + 5) % 6;
+        if(k == InputKeyUp || k == InputKeyDown)
+            a->code[a->cursor] = '0' + (a->code[a->cursor] - '0' + (k == InputKeyUp ? 1 : 9)) % 10;
+        if(k == InputKeyOk) fc_local(a->client, a->code);
+        break;
+    case Hub:
+        if(k == InputKeyOk &&
+           fc_confirm(a->sd.dialogs, "Pair P2?", "Allow nearby pad\nfor 30 seconds", "Pair")) {
+            a->pair = furi_get_tick();
+            a->paired_window = true;
+            fc_command(a->client, FcPair);
+        } else if(k == InputKeyLeft) {
+            a->paired_window = false;
+            fc_command(a->client, FcCancel);
+        } else if(k == InputKeyRight &&
+                  fc_confirm(a->sd.dialogs, "Forget P2?", "Remove saved pad", "Forget")) {
+            a->paired_window = false;
+            fc_command(a->client, FcForget);
+        } else if(k == InputKeyUp) {
+            a->page = Remote;
+            COPY(a->last, "P1 Flipper input");
+        }
+        break;
+    case Survey:
+        if(k == InputKeyOk) fc_command(a->client, FcScan);
+        break;
+    case Message:
+    case Diagnostics:
+        if(k == InputKeyOk) {
+            a->page = Diagnostics;
+            fc_command(a->client, FcStatus);
+        }
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+static void tick(App* a) {
+    if(a->paired_window && expired(a->pair, 30000)) a->paired_window = false;
+    if(a->page == Upload) {
+        if(expired(a->tx.since, a->tx.music ? 65000 : 12000))
+            finish(a, false, "Transfer timed out");
+        return;
+    }
+    if(a->page == Replace && expired(a->replace, 5500)) message(a, "Launch expired");
+    if(a->page == Discover && a->waiting && expired(a->launched, 20000)) {
+        a->waiting = false;
+        message(a, "No launch reply");
+    }
+    if(expired(a->last_query, 4000)) {
+        fc_command(a->client, FcStatus);
+        a->last_query = furi_get_tick();
+    }
+}
+
+int32_t flippercast_app(void* arg) {
+    UNUSED(arg);
+    App* a = calloc(1, sizeof *a);
+    a->sd.dialogs = furi_record_open(RECORD_DIALOGS);
+    a->client = fc_open();
+    if(!a->client) {
+        fc_confirm(a->sd.dialogs, "UART busy", "Close serial apps", "Close");
+        furi_record_close(RECORD_DIALOGS);
+        free(a);
+        return 1;
+    }
+    COPY(a->mode, "unknown");
+    COPY(a->cast, "offline");
+    COPY(a->ble, "unknown");
+    a->sd.mode = a->mode;
+    a->sd.storage = furi_record_open(RECORD_STORAGE);
+    a->sd.file = storage_file_alloc(a->sd.storage);
+    a->keys = furi_message_queue_alloc(12, sizeof(InputEvent));
+    a->lock = furi_mutex_alloc(FuriMutexTypeNormal);
+    a->port = view_port_alloc();
+    view_port_draw_callback_set(a->port, draw, a);
+    view_port_input_callback_set(a->port, input, a);
+    Gui* gui = furi_record_open(RECORD_GUI);
+    gui_add_view_port(gui, a->port, GuiLayerFullscreen);
+    fc_command(a->client, FcStatus);
+    a->last_query = furi_get_tick();
+    redraw(a);
+    uint32_t rendered = furi_get_tick();
+    for(;;) {
+        const FcJson* d;
+        for(int i = 0; i < 8 && (d = fc_poll(a->client)); i++)
+            event(a, d);
+        InputEvent key;
+        bool pressed =
+            furi_message_queue_get(a->keys, &key, furi_ms_to_ticks(a->page == Upload ? 3 : 25)) ==
+            FuriStatusOk;
+        if(pressed && !keypress(a, key)) break;
+        tick(a);
+        if(pressed || expired(rendered, 150)) {
+            redraw(a);
+            rendered = furi_get_tick();
+        }
+    }
+    view_port_enabled_set(a->port, false);
+    gui_remove_view_port(gui, a->port);
+    view_port_free(a->port);
+    furi_record_close(RECORD_GUI);
+    furi_mutex_free(a->lock);
+    furi_message_queue_free(a->keys);
+    storage_file_free(a->sd.file);
+    furi_record_close(RECORD_STORAGE);
+    if(a->paired_window) fc_command(a->client, FcCancel);
+    fc_close(a->client);
+    furi_record_close(RECORD_DIALOGS);
+    free(a);
+    return 0;
+}

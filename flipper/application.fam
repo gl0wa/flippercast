@@ -1,0 +1,23 @@
+App(
+    appid="flippercast",
+    name="FlipperCast",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="flippercast_app",
+    sources=["client/*.c", "vendor/*.c", "launcher/*.c"],
+    stack_size=6144,
+    fap_version="0.1",
+    fap_category="GPIO",
+    fap_author="FlipperCast",
+    fap_weburl="https://github.com/gl0wa/flippercast",
+)
+App(
+    appid="show_on_tv",
+    name="Show on TV",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="show_on_tv_app",
+    sources=["client/*.c", "example/*.c"],
+    stack_size=4096,
+    fap_version="0.1",
+    fap_category="Examples",
+    fap_author="FlipperCast",
+)

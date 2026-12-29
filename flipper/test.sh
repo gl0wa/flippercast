@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"${CC:-cc}" -std=c17 -Wall -Wextra -Werror -fno-omit-frame-pointer \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    tests/test.c client/{json,wire}.c vendor/sha256.c launcher/{package,transfer}.c -o "$work/test"
+"$work/test"
+python3 tests/packages.py "$work/test"
+if [ "$#" -gt 0 ]; then "$work/test" "$@"; fi
