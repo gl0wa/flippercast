@@ -156,8 +156,8 @@ within the 16 KiB sliding window. Future and discarded offsets fail.
 It expires after 55 seconds idle, on abort or session loss. Streaming
 begins before final integrity verification. Use trusted low-bitrate
 test files (try 16–24 kbit/s). No arbitrary SD paths, persistent media
-cache or cloud relay. Physical throughput and HTTPS mixed-content
-behavior remain unverified.
+cache or cloud relay. See [SD transport measurements](../docs/results.md). HTTPS mixed-content
+behavior remains unverified.
 
 Cast `ready`, `state` and `request` events return to UART. Wi-Fi scan
 requests from the owned TV are rate limited. Sensitive TV requests

@@ -1,0 +1,56 @@
+# Development kit 2 • acceptance record
+
+A pass covers the named path only. The physical board, emulator and desktop receiver were separate tests. No complete physical TV path has passed yet.
+
+| Target | Build and deployment | Observed result |
+| --- | --- | --- |
+| Official Wi-Fi Developer Board V1, S2-WROVER N4R2 rev 0 | Public ESP image, verified flash, boot and USB diagnostics | 4 MiB flash, 2 MiB PSRAM. UART 115200, passive Wi-Fi survey, discovery, pinned TLS, local pairing, SD transfers passed. No Bluetooth |
+| [Eight other profiles](hardware.md) | Public builds and image checks passed | No physical result. No smallest or most capable compact winner |
+| Momentum mntm-011, API 86.0, Light 1.20.0 | Already installed. Both public FAPs copied and read back | Launcher, remote, Wi-Fi, receive-only 433.92 MHz RSSI, package install and Show on TV exercised. CLI injected button events on the actual device |
+| Stock 1.5.1, API 88.2 | Both FAPs built | No boot test. [Full radio experiment](ble.md) built separately, no verified native HID host |
+| Other Momentum and Unleashed | Source review only | Best effort. No cross-API binary compatibility assumed |
+| Streamer with development registration | Discovered, TLS reached | Launch returned NOT_FOUND. Custom messages, actual keys, resume, scan during play and hybrid SD playback remain open |
+| Streamer and Shield, default media receiver | Separate LAN media control test | Generated 32 kbit/s MP3, Range GET, pause and seek to 68 s caused a request at byte 262144. Playback advanced beyond 69 s. Different sender, server and receiver from FlipperCast |
+| Android TV API 34 emulator | CI APK installed and local catalogue booted | Earlier build also exercised D-pad Select, Dice, pairing confirmation, state, remote OK and revoke returning 401. Physical Streamer and Shield APK untested |
+| Phone | Chrome 448 × 998, real companion with Java receiver on desktop | Import, authoring, consent and SD readback passed. No physical Pixel or camera test |
+| Controllers | Built-in buttons tested. Browser and JVM simulations | External BLE, gamepad bonding, actual P2, TV remote events and reconnect unverified |
+
+## What crossed the hardware boundary
+
+The desktop harness ran the Android Java LAN server and bridge with Chromium rendering the actual web assets. The phone and S2 paired separately. A Studio twelve-sided die survived phone → TV service → S2 → UART → Flipper SD with all 728 bytes intact. An independent developer used the published SDK. The companion imported the independent catalogue and package from files with approval. Dice is also in the bundled snapshot. A fresh SD install matched all 732 bytes. Flipper input sent the package back to the renderer, confirmed install and rolled. Neither Cast nor a physical Android TV ran this test.
+
+SHA-256 before and after the Dice test matched for these components. The launcher example fix and readable web rebuild happened later.
+
+| Component | SHA-256 |
+| --- | --- |
+| Independent package | ffc5ce71106a20705468ad908b8b147f67aa3544c3c5b4f1350091d90acd2ed6 |
+| Launcher during test | 49778f6e7ffd6d003033c6742bd634d5bca01e2f39b662285e7e02ea9877fda3 |
+| S2 application | 6cfcc9a22096892c330d73cd3fc1739bd70efa62a8e1525f35000158e92b8086 |
+| Pages index | 7cae206825bb4efd95fbea759e9640988f81e58666ff31fc553465c3d6c1354c |
+| Pages frame | c090e35a6899783fc432e4808d2d56e0e35555120eded74fd7c1ae4cfd67df90 |
+| Pages channel | 0d8f2c7198bab02cab288eb41bcf191c8917d0a5d45357fca4d68d246d872234 |
+
+The updated [FAP build](https://github.com/gl0wa/flippercast/actions/runs/52640632956) fixed a serial startup failure. The separate Show on TV application then delivered a preview to the desktop renderer. The launcher restarted with 99,200 bytes free heap. The [ESP build](https://github.com/gl0wa/flippercast/actions/runs/52639369358) stayed installed. Local mode observed 103,868 bytes minimum free heap. An earlier pinned TLS run reached 48,416 bytes minimum and a 24,564-byte largest block. These samples do not establish peak RAM or power.
+
+## SD audio transport
+
+Generated 24 kbit/s test tones streamed from physical SD over UART to the S2 and a LAN HTTP client. A 0–999 byte request returned 206 and exact bytes. Both full streams matched SHA-256. These are silent transport measurements.
+
+| Bytes | Seconds | kbit/s | Longest 1 KiB read gap |
+| ---: | ---: | ---: | ---: |
+| 135440 | 22.89 | 47.34 | 0.27 s |
+| 900512 | 151.85 | 47.44 | 0.39 s |
+
+The sliding buffer supports only a 16 KiB seek window. Full SD navigation on TV, arbitrary seek, queue, artwork, extended playback, removal, reconnection and mixed-content behavior still require work. Never use real music in public diagnostics.
+
+## Offline acceptance still required
+
+Use a separate isolated AP with no upstream route, DHCP and client-to-client traffic enabled. Preload the APK, a working WebView, the SD package and test tone. Disable cellular fallback. Deny both IPv4 and IPv6 egress and record aggregate denied connections at the boundary. Capture an OS-only baseline, then cold boot and pair using the numeric address. Import from file, install, roll, play, interrupt Wi-Fi, reconnect and repeat. Compare application traffic with OS traffic separately. Keep captures private. A packaged WebView and test harness cannot certify zero egress. Local mode currently needs explicit USB provisioning of a TV address and mode. No automatic LAN discovery, hybrid phone-to-SD or proven Flipper-driven ESP flashing yet.
+
+See [physical acceptance](https://github.com/gl0wa/flippercast/issues/2) and [phone transfer](https://github.com/gl0wa/flippercast/issues/3). Open items remain MVP work.
+
+## Readable distribution
+
+The [dev.2 APK](https://github.com/gl0wa/flippercast-receiver/actions/runs/52641888245) was downloaded from the release, checked against CI, installed and launched on the API 34 TV emulator. Local mode displayed the apps and Dice. [Pages deployment](https://github.com/gl0wa/flippercast-receiver/actions/runs/52641888176) served the checked-in frame, channel and TV SDK byte for byte. The frame SHA-256 after this intentional source change is ea31375baca8ed7b3c0fb70641732d01b0f813a5a7674963391b5de7a2fe5f3a.
+
+Relative to receiver 6d00500, gzip on each of the three changed hybrid modules added 11,985 bytes in total, including 236 for the frame. A desktop Node VM microbenchmark parsed these three files as modules in alternation with unique trailing comments. After five warmups per build the medians of 50 samples were 0.74 and 0.96 ms. This isolates parser cost on one development machine. It excludes execution, networking, vendor CAF and actual TV hardware. The separate phone SDK and QR files grew by 331,937 bytes combined before compression on LAN HTTP.
