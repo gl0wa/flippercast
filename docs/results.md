@@ -62,3 +62,17 @@ See [physical acceptance](https://github.com/gl0wa/flippercast/issues/2) and [ph
 The [dev.2 APK](https://github.com/gl0wa/flippercast-receiver/actions/runs/52641888245) was downloaded from the release, checked against CI, installed and launched on the API 34 TV emulator. Local mode displayed the apps and Dice. [Pages deployment](https://github.com/gl0wa/flippercast-receiver/actions/runs/52641888176) served the checked-in frame, channel and TV SDK byte for byte. The frame SHA-256 after this intentional source change is ea31375baca8ed7b3c0fb70641732d01b0f813a5a7674963391b5de7a2fe5f3a.
 
 Relative to receiver 6d00500, gzip on each of the three changed hybrid modules added 11,985 bytes in total, including 236 for the frame. A desktop Node VM microbenchmark parsed these three files as modules in alternation with unique trailing comments. After five warmups per build the medians of 50 samples were 0.74 and 0.96 ms. This isolates parser cost on one development machine. It excludes execution, networking, vendor CAF and actual TV hardware. The separate phone SDK and QR files grew by 331,937 bytes combined before compression on LAN HTTP.
+
+## Receiver dev.4 with core dev.3
+
+The [receiver build](https://github.com/gl0wa/flippercast-receiver/actions/runs/52644926292)
+at 6a9a0c9 separates gamepad menu navigation from gameplay. A browser
+regression replayed AtomCast conversion and verified a single P1 step,
+P2 movement without P1 movement, Back and subsequent menu focus. All 16
+browser and protocol tests and 22 JVM tests passed locally. The public
+APK matched the release digest and launched the catalogue on the API 34
+TV emulator. No physical gamepad result is implied. The matching
+[Pages build](https://github.com/gl0wa/flippercast-receiver/actions/runs/52644926309)
+was verified against the checked-in frame, channel and TV scripts.
+The dev.3 S2 and Flipper pair passed another idle passive Wi-Fi survey by
+USB and from the launcher. Survey during an active Cast session remains open.
