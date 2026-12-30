@@ -12,6 +12,7 @@ import bootstrap
 from installer import flash
 
 ROOT = Path(__file__).resolve().parent
+CORE_BUILD = "e6a54fdbce37023c99f90794d2d03de65586de22"
 APIS = {"stock": (88, 2), "mntm-011": (86, 0)}
 APK = "flippercast-tv-debug.apk"
 FAPS = {"flippercast.fap": "FlipperCast", "show_on_tv.fap": "Show on TV"}
@@ -61,13 +62,23 @@ def check_fap(data, name, api):
             and meta[20:52].split(b"\0")[0] == name.encode(), "FAP name, target or API mismatch")
 
 
+def check_provenance(data, expected):
+    first_line = data.decode("utf-8").partition("\n")[0]
+    require(first_line == expected, "Source revision or target provenance mismatch")
+
+
 def check_bundle(path):
     name = path.name
     with ZipFile(path) as archive:
         members = check_members(archive)
         if name == APK:
-            expected = {"assets/phone/" + n for n in ("index.html", "phone.js", "sdk.js", "qr.js", "THIRD_PARTY.txt")}
-            expected |= {"assets/tv/" + n for n in ("index.html", "tv.js", "sdk.js", "snapshot.js", "THIRD_PARTY.txt")}
+            expected = {"assets/phone/" + n for n in (
+                "index.html", "phone.js", "phone.css", "sdk.js", "qr.js", "THIRD_PARTY.txt",
+                "backup.js", "imports.js", "library.js", "snapshots.js", "studio.js", "ui.js"
+            )}
+            expected |= {"assets/tv/" + n for n in (
+                "index.html", "tv.js", "tv.css", "sdk.js", "snapshot.js", "THIRD_PARTY.txt", "art.js", "views.js"
+            )}
             require(expected <= members, "Missing offline runtime or notices")
             for item in members:
                 if not item.startswith("assets/"):
@@ -92,9 +103,7 @@ def check_bundle(path):
             profile = name[4:-4]
             require({"LICENSE-AtomCast", "esp32-cast-LICENSE", "ArduinoJson-LICENSE.txt"} <= members,
                     "Missing ESP notices")
-            line = archive.read("build.txt").decode().splitlines()[0]
-            require(re.fullmatch("gl0wa/flippercast [0-9a-f]{40} " + re.escape(profile), line),
-                    "ESP provenance mismatch")
+            check_provenance(archive.read("build.txt"), f"gl0wa/flippercast {CORE_BUILD} {profile}")
             with tempfile.TemporaryDirectory() as tmp:
                 for file in ("bootloader.bin", "partitions.bin", "boot_app0.bin", "firmware.bin"):
                     (Path(tmp) / file).write_bytes(archive.read(file))
@@ -104,10 +113,8 @@ def check_bundle(path):
             require(FAPS.keys() <= sums.keys(), "Incomplete FAP checksums")
             firmware = name[len("flipper-f7-"):-4]
             api = APIS[firmware]
-            line = archive.read("provenance.txt").decode().splitlines()[0]
-            suffix = f" for Flipper Zero f7 {firmware} API {api[0]}.{api[1]}"
-            require(re.fullmatch(r"FlipperCast [0-9a-f]{40}" + re.escape(suffix), line),
-                    "Firmware provenance mismatch")
+            check_provenance(archive.read("provenance.txt"),
+                             f"FlipperCast {CORE_BUILD} for Flipper Zero f7 {firmware} API {api[0]}.{api[1]}")
             for file, label in FAPS.items():
                 check_fap(archive.read(file), label, api)
 

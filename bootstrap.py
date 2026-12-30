@@ -9,8 +9,8 @@ from urllib.request import urlopen
 
 MAX_DOWNLOAD = 64 * 1024 * 1024
 RELEASES = {
-    "flippercast": "v0.1.0-dev.3",
-    "flippercast-receiver": "v0.1.0-dev.4",
+    "flippercast": "v0.1.0-dev.4",
+    "flippercast-receiver": "v0.1.0-dev.5",
 }
 
 
