@@ -68,6 +68,15 @@ class QualityTests(unittest.TestCase):
             with ZipFile(data) as archive, self.assertRaises(ValueError):
                 verify_kit.check_members(archive)
 
+    def test_provenance_requires_exact_revision_and_hardware(self):
+        for expected in [f"gl0wa/flippercast {verify_kit.CORE_BUILD} flipper-s2",
+                         f"FlipperCast {verify_kit.CORE_BUILD} for Flipper Zero f7 stock API 88.2"]:
+            verify_kit.check_provenance((expected + "\nother details").encode(), expected)
+            for bad in ["", expected + "extra", expected.replace(verify_kit.CORE_BUILD, "0" * 40),
+                        expected.replace("flipper-s2", "atoms3").replace("stock", "mntm-011")]:
+                with self.subTest(line=bad), self.assertRaisesRegex(ValueError, "provenance"):
+                    verify_kit.check_provenance(bad.encode(), expected)
+
     def test_bad_elf_and_missing_offline_assets(self):
         with self.assertRaisesRegex(ValueError, 'ARM FAP'):
             verify_kit.check_fap(bytes(100), 'FlipperCast', (88, 2))
