@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 def fetch(name, digest, directory):
     repo = "flippercast-receiver" if name.endswith(".apk") else "flippercast"
-    url = f"https://github.com/gl0wa/{repo}/releases/download/v0.1.0-dev.2/{name}"
+    url = f"https://github.com/gl0wa/{repo}/releases/download/v0.1.0-dev.3/{name}"
     checksum = hashlib.sha256()
     remaining = 64 * 1024 * 1024
     with urlopen(url, timeout=60) as response, (directory / name).open("xb") as target:

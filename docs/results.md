@@ -1,4 +1,4 @@
-# Development kit 2 • acceptance record
+# FlipperCast acceptance record
 
 A pass covers the named path only. The physical board, emulator and desktop receiver were separate tests. No complete physical TV path has passed yet.
 
@@ -15,7 +15,15 @@ A pass covers the named path only. The physical board, emulator and desktop rece
 | Phone | Chrome 448 × 998, real companion with Java receiver on desktop | Import, authoring, consent and SD readback passed. No physical Pixel or camera test |
 | Controllers | Built-in buttons tested. Browser and JVM simulations | External BLE, gamepad bonding, actual P2, TV remote events and reconnect unverified |
 
-## What crossed the hardware boundary
+## Development kit 3
+
+[Core](https://github.com/gl0wa/flippercast/releases/tag/v0.1.0-dev.3) and [TV](https://github.com/gl0wa/flippercast-receiver/releases/tag/v0.1.0-dev.3) now include local discovery. All 13 published downloads matched their expected SHA-256 after downloading again. The kit bootstrap passed with Momentum 011.
+
+* [S2 build](https://github.com/gl0wa/flippercast/actions/runs/52643167975) and [FAPs](https://github.com/gl0wa/flippercast/actions/runs/52643168091) at 1d895fb were installed on the same physical pair and verified by flash and SD readback. The launcher reported 98,392 bytes free after launch. No change to Momentum or its radio stack.
+* Confirming **Switch TV mode** on the Flipper restarted the bridge in local mode. Initial scans returned no results. A retry using a desktop Bonjour advertisement found the expected private address. The physical S2 paired with the production Android Java LAN bridge on desktop, received a state update and revoked. The Flipper then repeated discovery and pairing through its actual UI with USB-injected keys. The bench confirmed the matching ticket. **Stop session** and a separate **Switch TV mode** confirmation restored idle hybrid mode and Wi-Fi.
+* [Android CI](https://github.com/gl0wa/flippercast-receiver/actions/runs/52643739893) at 7b9efaa built the debug APK. The verified release installed and booted on the API 34 TV emulator. The Android discovery service recorded registration and unregistration as the pairing panel opened and closed. This was a separate test. Discovery between the physical S2 and a physical Android TV remains unverified.
+
+## Kit 2 hardware round trip
 
 The desktop harness ran the Android Java LAN server and bridge with Chromium rendering the actual web assets. The phone and S2 paired separately. A Studio twelve-sided die survived phone → TV service → S2 → UART → Flipper SD with all 728 bytes intact. An independent developer used the published SDK. The companion imported the independent catalogue and package from files with approval. Dice is also in the bundled snapshot. A fresh SD install matched all 732 bytes. Flipper input sent the package back to the renderer, confirmed install and rolled. Neither Cast nor a physical Android TV ran this test.
 
