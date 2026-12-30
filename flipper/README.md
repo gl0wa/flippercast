@@ -56,10 +56,15 @@ The client suspends expansion detection while running and restores it on exit.
   warning. Review the ID, claimed source, version and permissions.
 * **Installed apps** revalidates the package and checksum. OK reviews and
   sends it to the active TV, Left offers removal. Approve on TV when asked.
-  Installs stage at `/ext/apps_data/flippercast/install.tmp`, sync, check the staged bytes and rename
-  to `installed/<id>@<version>@<sha256>.fcp.json` in the same data directory.
-  Previous versions remain available for rollback. Unfinished staging files
+  The launcher stages installs at `/ext/apps_data/flippercast/install.tmp` and
+  checks the bytes before publishing under `installed/<id>@<version>@<sha256>.fcp.json`.
+  Earlier versions remain available for rollback. Unfinished staging files
   stay out of the library and are overwritten on the next install.
+  Source after dev.4 creates the final file exclusively, syncs and verifies it
+  again. Allow free space for both copies. A power cut during the final copy
+  can leave an incomplete entry that blocks a retry. If verification fails,
+  back up the card, move only that damaged file outside the installed directory
+  with a file manager, then retry with a verified release.
 * **Stream MP3** sends only the selected audio bytes after confirmation.
   Use a low-bitrate 16–24 kbit/s test file, up to 256 MiB, on an isolated LAN.
   No filename or directory listing is transmitted. Tags embedded inside the
@@ -67,8 +72,9 @@ The client suspends expansion detection while running and restores it on exit.
   any byte range while the launcher keeps this file open, including after
   reaching EOF. The display shows the SD read position. OK asks the TV to
   toggle playback. Back closes the file and cancels access. After 55 seconds
-  of HTTP inactivity, select the file again. Playback, seeking and sustained
-  throughput still require hardware tests.
+  of HTTP inactivity, select the file again. The [S2 transport test](../docs/results.md#silent-sd-transport)
+  covered byte seeking and throughput with a desktop client. Physical TV
+  playback and buffering remain unverified.
 * **Controller hub** uses the Flipper as P1 and the bridge BLE host as P2.
   OK opens a 30-second pairing window, Left cancels, Right asks to forget.
   Up tests P1. Down shows both P2 sticks and four live button indicators. The ESP32-S2 has no BLE host.
