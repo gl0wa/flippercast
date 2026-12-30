@@ -200,12 +200,19 @@ class Transfer {
     if (!total) return;
     if (pull) {
       if (pending && millis() - last > 10000) return cancel();
-      if (!media.ring.total || millis() - last > 58000) {
+      if (!media.ring.total) {
         if (streaming || pending) return cancel();
         cancel(false);
         return emit(R"({"v":1,"type":"audio_closed"})");
       }
-      return requestAudio();
+      requestAudio();
+      // The TV may still be draining a buffered range with no UART reads.
+      // Keep the file open without extending the HTTP inactivity deadline.
+      if (!pending && millis() - last >= 30000) {
+        emit(R"({"v":1,"type":"audio_alive"})");
+        last = millis();
+      }
+      return;
     }
     if (millis() - last > (audio ? 58000u : 10000u) || (audio && !media.ring.total))
       return cancel();

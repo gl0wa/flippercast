@@ -100,11 +100,17 @@ void MediaServer::respond() {
     line = end + 2;
   }
   if (!head && !ring.seek(start, last, seekable)) return reject("416 Range Not Satisfiable");
-  client.print(range ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+  char contentRange[80] = {};
   if (range)
-    client.printf("Content-Range: bytes %zu-%zu/%zu\r\n", start, last, ring.total);
-  client.printf("Content-Length: %zu\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\n"
-                "Cache-Control: no-store\r\nConnection: close\r\n\r\n", last + 1 - start);
+    snprintf(contentRange, sizeof contentRange, "Content-Range: bytes %zu-%zu/%zu\r\n",
+             start, last, ring.total);
+  char response[256];
+  int size = snprintf(response, sizeof response,
+                      "HTTP/1.1 %s\r\n%sContent-Length: %zu\r\nContent-Type: audio/mpeg\r\n"
+                      "Accept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                      range ? "206 Partial Content" : "200 OK", contentRange, last + 1 - start);
+  if (size <= 0 || size_t(size) >= sizeof response || client.print(response) != size_t(size))
+    return client.stop();
   if (head) client.stop();
   else streaming = true;
   touched = millis();

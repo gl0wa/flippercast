@@ -200,7 +200,10 @@ in the file. There is no final file digest or `end` in this mode. After
 `{"v":1,"type":"audio_closed"}` on idle close, or a transfer error for a
 stalled stream, bad reply, missing reply (10 seconds) or session loss.
 The launcher closes the file on these events, Back (abort) or its own
-65-second watchdog. Re-select the file to start a new session.
+65-second watchdog. While waiting for the TV, the bridge sends
+`{"v":1,"type":"audio_alive"}` after 30 seconds without a UART read.
+This resets only the launcher watchdog. It cannot extend the HTTP deadline
+or the 10-second reply deadline. Re-select the file to start a new session.
 
 An initial `ack` at offset zero selects legacy sequential mode on older
 bridges. Senders without `seek:true` also retain the legacy 16 KiB seek

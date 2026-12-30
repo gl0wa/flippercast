@@ -136,7 +136,7 @@ from the receiver's approval, installation or playback.
 
 For seekable audio use `fc_start_audio` and handle `audio_get` with
 `fc_audio_get` over the approved file. Keep handling `ack` for fallback
-to older bridges. Close the file on `audio_closed`, abort, timeout or error.
+to older bridges. Reset your watchdog on `audio_alive`. Close the file on `audio_closed`, abort, timeout or error.
 
 The [UART contract](../esp/PROTOCOL.md) covers begin/chunk/end, the
 generic selected track, local pairing and Sub-GHz samples. The Flipper

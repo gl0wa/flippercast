@@ -147,6 +147,12 @@ int main() {
   assert(!http.connected && http.output.find("HTTP/1.1 431 ") == 0);
   assert(toFlipper.empty() && bytesRead == 0);
 
+  for (size_t limit : {0, 13}) {
+    http.headerLimit = limit;
+    request("Range: bytes=0-99\r\n");
+    assert(!http.connected && http.output.size() == limit && toFlipper.empty() && !bytesRead);
+  }
+  http.headerLimit = 512;
   range("bytes=262144-300000", 262144, 300000);
   range("bytes=7-1006", 7, 1006);
   range("bytes=390000-", 390000, length - 1);
@@ -183,8 +189,30 @@ int main() {
   range("bytes=370000-", 370000, length - 1);
   range("bytes=2-37", 2, 37);
 
+  // A slow TV drains the same buffered response for longer than the UART
+  // watchdog. The URL must remain usable for 55 seconds after the last byte.
+  http.writable = 0;
+  request("Range: bytes=0-299\r\n");
+  while (!toFlipper.empty()) {
+    reply();
+    deliver();
+    bridge.poll(true);
+  }
+  http.writable = 100;
+  for (int i = 0; i < 3; ++i) {
+    now += 30001;
+    bridge.poll(true);
+    assert(toFlipper == R"({"v":1,"type":"audio_alive"})");
+    toFlipper.clear();
+    assert(http.listening && http.connected == (i < 2));
+  }
+  drain(0, 299);
+  now += 54000;
+  bridge.poll(true);
+  assert(http.listening && toFlipper.find("audio_alive") != std::string::npos);
+  toFlipper.clear();
   std::string old = path;
-  now += 55001;
+  now += 1001;
   bridge.poll(true);
   assert(!http.listening && toFlipper.find("audio_closed") != std::string::npos);
   toFlipper.clear();

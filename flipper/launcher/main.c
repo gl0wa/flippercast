@@ -419,7 +419,8 @@ static void event(App* a, const FcJson* d) {
         return;
     }
     if(TYPE("restarting")) {
-        message(a, "Bridge restarting");
+        if(a->page == Upload) finish(a, false, "Bridge restarting");
+        else message(a, "Bridge restarting");
         return;
     }
     if(TYPE("status")) {
@@ -499,6 +500,8 @@ static void event(App* a, const FcJson* d) {
             if(!fc_audio_get(&a->tx, a->client, furi_get_tick(), d, seek_bytes, read_bytes,
                              a->sd.file))
                 finish(a, false, "SD or range error");
+        } else if(TYPE("audio_alive") && a->tx.seekable) {
+            a->tx.since = furi_get_tick();
         } else if(TYPE("audio_closed") && a->tx.seekable) {
             finish(a, true, "Audio URL expired");
         } else if(TYPE("ack")) {

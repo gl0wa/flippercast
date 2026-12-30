@@ -27,7 +27,7 @@ extern Radio WiFi;
 
 struct Socket {
   bool listening = false, queued = false, connected = false;
-  size_t cursor = 0, writable = 1460;
+  size_t cursor = 0, writable = 1460, headerLimit = 512;
   IPAddress peer{};
   std::string input, output;
 
@@ -53,7 +53,11 @@ struct WiFiClient {
   IPAddress remoteIP() { return socketStub().peer; }
   size_t available() { return socketStub().input.size() - socketStub().cursor; }
   char read() { return socketStub().input.at(socketStub().cursor++); }
-  void print(const char *s) { socketStub().output += s; }
+  size_t print(const char *s) {
+    size_t count = std::min(strlen(s), socketStub().headerLimit);
+    socketStub().output.append(s, count);
+    return count;
+  }
   template <class... Args> void printf(const char *format, Args... args) {
     char text[512];
     int n = snprintf(text, sizeof text, format, args...);
