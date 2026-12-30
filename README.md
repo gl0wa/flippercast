@@ -4,6 +4,16 @@ Browse a TV catalogue, build an app on a phone and send a reviewed package to Fl
 
 **Development preview.** The official S2 and Momentum 011 passed a local desktop-assisted hardware round trip. Physical TV acceptance remains open. See [measured results](docs/results.md), [release checks](docs/quality.md), [wiring](docs/hardware.md), [BLE support](docs/ble.md) and [decisions and licences](docs/decisions.md).
 
+## Play in a browser
+
+Open the [TV catalogue](https://gl0wa.github.io/flippercast-receiver/tv/) on a computer.
+Select **Controller Hub**, choose **Install on TV**, confirm, open it and choose **Play Star Chase**.
+P1 uses the arrow keys and P2 uses WASD. The first player to collect five stars wins.
+For a one-button demo, install **Dice Roller** from the independent catalogue and choose **Roll**.
+
+In this demo, “Install on TV” saves the app in the browser. No Cast device, Flipper or account is required.
+The initial page loads from GitHub Pages. Use the Android build below for a cold start without WAN.
+
 ## Download a matched kit
 
 From this checkout with Python 3.9+ run the following command.
