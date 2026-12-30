@@ -24,8 +24,12 @@ class Ring {
     for (size_t i = 0; i < count; ++i) data[filled++ % capacity] = *src++;
     return true;
   }
-  bool seek(size_t at, size_t last) {
-    if (at > filled || filled - at > capacity || at > last || last >= total) return false;
+  bool seek(size_t at, size_t last, bool refill = false) {
+    if (at > last || last >= total) return false;
+    // A pull request owns a fresh contiguous run. Old bytes in the allocation
+    // are never visible, even for a nearby backward seek after a distant jump.
+    if (refill) filled = at;
+    else if (at > filled || filled - at > capacity) return false;
     cursor = at;
     end = last + 1;
     return true;

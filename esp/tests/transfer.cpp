@@ -8,12 +8,8 @@
 #include <cassert>
 #include <string>
 
-String MediaServer::start(size_t size, IPAddress) {
-  assert(ring.start(size));
-  return "local";
-}
-void MediaServer::close() { ring.clear(); }
-void MediaServer::poll() {}
+Radio WiFi;
+uint32_t now;
 
 int main() {
   static std::string response, sent;

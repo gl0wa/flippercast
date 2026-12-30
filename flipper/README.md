@@ -63,8 +63,12 @@ The client suspends expansion detection while running and restores it on exit.
 * **Stream MP3** sends only the selected audio bytes after confirmation.
   Use a low-bitrate 16–24 kbit/s test file, up to 256 MiB, on an isolated LAN.
   No filename or directory listing is transmitted. Tags embedded inside the
-  audio travel with the file. OK asks the receiver to toggle playback during streaming. Back aborts a transfer. Playback, seeking and
-  sustained throughput depend on the receiver and require hardware tests.
+  audio travel with the file. With a matching bridge, the TV can request
+  any byte range while the launcher keeps this file open, including after
+  reaching EOF. The display shows the SD read position. OK asks the TV to
+  toggle playback. Back closes the file and cancels access. After 55 seconds
+  of HTTP inactivity, select the file again. Playback, seeking and sustained
+  throughput still require hardware tests.
 * **Controller hub** uses the Flipper as P1 and the bridge BLE host as P2.
   OK opens a 30-second pairing window, Left cancels, Right asks to forget.
   Up tests P1. Down shows both P2 sticks and four live button indicators. The ESP32-S2 has no BLE host.
@@ -125,10 +129,14 @@ imply success. Wait for status or an error. Never auto-confirm replacement.
 no requested permissions. Start a session in FlipperCast first, or allow the
 example to launch a previously selected idle hybrid TV. It uses
 `fc_start` and `fc_ack` with a read callback over immutable package bytes.
-The launcher uses the same helpers over one open SD file. Each ACK must
+The launcher uses the same helpers for an installed package. Each ACK must
 match the exact next offset. After the final ACK, wait for the bridge's
 `done` before calling this a delivered transfer. A transfer is separate
 from the receiver's approval, installation or playback.
+
+For seekable audio use `fc_start_audio` and handle `audio_get` with
+`fc_audio_get` over the approved file. Keep handling `ack` for fallback
+to older bridges. Reset your watchdog on `audio_alive`. Close the file on `audio_closed`, abort, timeout or error.
 
 The [UART contract](../esp/PROTOCOL.md) covers begin/chunk/end, the
 generic selected track, local pairing and Sub-GHz samples. The Flipper
