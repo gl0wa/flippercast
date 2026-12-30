@@ -74,7 +74,9 @@ Flipper. Close other monitors. With pyserial 3.5 installed, run
 `python3 esp/provision.py --port PORT --mode hybrid` for Cast.
 The helper checks the bridge's status marker before prompting and hides
 all settings. The marker detects mistakes, it cannot authenticate malicious
-hardware. Re-run to change mode or network. NVS is readable by someone
+hardware. For local mode, press Enter at the address prompt to discover
+a compatible TV or specify its numeric address. Re-run for a different network.
+See [switching modes on the Flipper](PROTOCOL.md#local-android-tv). NVS is readable by someone
 with physical access. Keep USB output private because Cast diagnostics
 can include session information. Pair on the TV as described in the
 [protocol](PROTOCOL.md).

@@ -201,9 +201,7 @@ static void pollPad() {
 }
 #endif
 
-static void provision(JsonObjectConst doc) {
-  Settings next{};
-  if (!next.read(doc)) return error("settings");
+static void saveAndRestart(const Settings &next) {
   if (store.putBytes("setup", &next, sizeof next) != sizeof next) return error("nvs");
   Serial.println(R"({"v":1,"type":"saved"})");
   Serial.flush();
@@ -217,7 +215,20 @@ static void handle(char *line, bool usb) {
   auto obj = doc.as<JsonObjectConst>();
   auto type = obj["type"];
   if (type == "status") return status();
-  if (type == "provision" && usb) return provision(obj);
+  if (type == "provision" && usb) {
+    Settings next{};
+    if (!next.read(obj)) return error("settings");
+    return saveAndRestart(next);
+  }
+  if (type == "mode" && !usb) {
+    if (!configured || !obj["confirm"].is<bool>() || !obj["confirm"].as<bool>() ||
+        !text(obj["mode"], 5, 6)) return error("settings");
+    if (strcmp(tvState(), "idle") && strcmp(tvState(), "local")) return error("busy");
+    Settings next = settings;
+    if (!next.switchTo(obj["mode"].as<const char *>())) return error("USB setup needed");
+    output(R"({"v":1,"type":"restarting"})");
+    return saveAndRestart(next);
+  }
   if (type == "sd_get" || type == "sd_result") {
     if (usb || !settings.local() || !playing() || !sd.request(obj, millis(), postSd, flipperOnly))
       return error("sd_transfer");

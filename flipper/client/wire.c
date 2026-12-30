@@ -58,8 +58,21 @@ bool fc_launch(FcClient* c, int index, bool confirm) {
     FRAME("{\"v\":1,\"type\":\"launch\",\"index\":%d%s}\n", index, flag);
 }
 
+bool fc_change_mode(FcClient* c, bool local) {
+    FRAME("{\"v\":1,\"type\":\"mode\",\"mode\":\"%s\",\"confirm\":true}\n", local ? "local" : "hybrid");
+}
+
 bool fc_local(FcClient* c, const char* code) {
+    return fc_local_at(c, code, NULL);
+}
+
+bool fc_local_at(FcClient* c, const char* code, const char* host) {
     if(!code || strlen(code) != 6 || strspn(code, "0123456789") != 6) return false;
+    if(host) {
+        size_t n = strlen(host);
+        if(n < 7 || n > 15 || strspn(host, "0123456789.") != n) return false;
+        FRAME("{\"v\":1,\"type\":\"local\",\"code\":\"%s\",\"host\":\"%s\"}\n", code, host);
+    }
     FRAME("{\"v\":1,\"type\":\"local\",\"code\":\"%s\"}\n", code);
 }
 

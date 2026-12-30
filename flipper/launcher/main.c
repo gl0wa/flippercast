@@ -37,13 +37,15 @@ typedef enum {
     Info,
     Stop,
     SubGhz,
+    SwitchMode,
     Receive,
     ItemCount
 } Item;
 static const char* const items[ItemCount] = {
     "TV remote",       "Find Cast TVs", "Pair local TV",  "Installed apps",
     "Install from SD", "Stream MP3",    "Controller hub", "Wi-Fi survey",
-    "Diagnostics",     "Stop session",  "Sub-GHz RSSI",   "Receive from phone"};
+    "Diagnostics",     "Stop session",  "Sub-GHz RSSI",   "Switch TV mode",
+    "Receive from phone"};
 
 typedef struct {
     int axes[4];
@@ -74,7 +76,7 @@ typedef struct {
     unsigned item;
     char tv[MaxTvs][RowWidth];
     int choice, count;
-    char code[7], ticket[7];
+    char code[7], ticket[7], local_host[16];
     unsigned cursor;
     char mode[12], cast[16], ble[16], last[RowWidth];
     bool wifi, playing, found, waiting;
@@ -164,12 +166,15 @@ static void redraw(App* a) {
         if(a->inbox.size) title = "Phone offer";
         int start = a->item > 3 ? a->item - 3 : 0;
         s.selected = a->item - start;
-        for(int i = 0; i < 4; i++)
-            ROW(i, "%s", items[start + i]);
+        for(int i = 0; i < 4; i++) {
+            const char* label = items[start + i];
+            if(start + i == Find && !strcmp(a->mode, "local")) label = "Find local TVs";
+            ROW(i, "%s", label);
+        }
         break;
     }
     case Discover:
-        title = a->waiting ? "Launching..." : "Cast TVs";
+        title = a->waiting ? "Launching..." : !strcmp(a->mode, "local") ? "Local TVs" : "Cast TVs";
         if(!a->count) ROW(0, "%s", a->found ? "No TVs found" : "Searching...");
         for(int i = 0, start = a->choice > 3 ? a->choice - 3 : 0; i < 4 && start + i < a->count;
             i++) {
@@ -193,7 +198,7 @@ static void redraw(App* a) {
         ROW(3, "Hold Back for menu");
         break;
     case Code:
-        title = "Local TV code";
+        title = *a->local_host ? a->local_host : "Local TV code";
         if(*a->ticket) {
             ROW(0, "Match ticket on TV");
             ROW(1, "%s", a->ticket);
@@ -408,6 +413,10 @@ static void event(App* a, const FcJson* d) {
         if(a->inbox.bytes) inbox_finish(a, FcFailedResult, "Phone transfer failed");
         return;
     }
+    if(TYPE("restarting")) {
+        message(a, "Bridge restarting");
+        return;
+    }
     if(TYPE("status")) {
         a->wifi = VALUE("wifi")->kind == 't';
         a->playing = VALUE("playing")->kind == 't';
@@ -514,7 +523,18 @@ static void select_item(App* a) {
         a->waiting = false;
         fc_command(a->client, FcDiscover);
         break;
+    case SwitchMode: {
+        bool local = !strcmp(a->mode, "hybrid");
+        if(!a->wifi || a->playing || (!local && strcmp(a->mode, "local"))) {
+            message(a, "Need idle Wi-Fi");
+        } else if(fc_confirm(a->sd.dialogs, local ? "Use local TV?" : "Use hybrid Cast?",
+                             local ? "LAN only. Restart" : "Google + Pages. Reboot", "Switch")) {
+            fc_change_mode(a->client, local);
+        }
+        break;
+    }
     case Local:
+        a->local_host[0] = 0;
         a->cursor = 0;
         a->page = Code;
         COPY(a->code, "000000");
@@ -677,7 +697,18 @@ static bool keypress(App* a, InputEvent e) {
         if(!a->count || a->waiting) break;
         if(k == InputKeyDown) a->choice = (a->choice + 1) % a->count;
         if(k == InputKeyUp) a->choice = (a->choice + a->count - 1) % a->count;
-        if(k == InputKeyOk) launch(a, false);
+        if(k == InputKeyOk) {
+            if(!strcmp(a->mode, "local")) {
+                if(strlen(a->tv[a->choice]) >= sizeof a->local_host) break;
+                strcpy(a->local_host, a->tv[a->choice]);
+                a->cursor = 0;
+                a->page = Code;
+                COPY(a->code, "000000");
+                memset(a->ticket, 0, sizeof a->ticket);
+            } else {
+                launch(a, false);
+            }
+        }
         break;
     case Replace:
         if(k == InputKeyOk && !expired(a->replace, 5500)) launch(a, true);
@@ -688,7 +719,9 @@ static bool keypress(App* a, InputEvent e) {
         if(k == InputKeyLeft) a->cursor = (a->cursor + 5) % 6;
         if(k == InputKeyUp || k == InputKeyDown)
             a->code[a->cursor] = '0' + (a->code[a->cursor] - '0' + (k == InputKeyUp ? 1 : 9)) % 10;
-        if(k == InputKeyOk) fc_local(a->client, a->code);
+        if(k == InputKeyOk &&
+           !fc_local_at(a->client, a->code, *a->local_host ? a->local_host : NULL))
+            message(a, "Invalid pairing data");
         break;
     case Rssi:
         if(k == InputKeyOk) sample(a);
