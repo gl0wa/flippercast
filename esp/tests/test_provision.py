@@ -15,6 +15,8 @@ class Provision(TestCase):
                             for call in port.write.call_args_list))
 
     def test_settings(self):
+        with patch.object(provision, "prompt", side_effect=["", "demo", ""]):
+            self.assertEqual(json.loads(provision.settings("local"))["host"], "auto")
         with patch.object(provision, "prompt", side_effect=["192.168.1.2", "demo", ""]):
             self.assertEqual(json.loads(provision.settings("local"))["host"], "192.168.1.2")
         with patch.object(provision, "prompt", side_effect=["8.8.8.8"]):

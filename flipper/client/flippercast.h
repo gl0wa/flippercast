@@ -41,6 +41,9 @@ bool fc_command(FcClient* client, FcCommand command);
 bool fc_input(FcClient* client, FcKey key);
 bool fc_launch(FcClient* client, int index, bool confirm); // -1 for automatic
 bool fc_local(FcClient* client, const char* code);
+bool fc_local_at(FcClient* client, const char* code, const char* host);
+// Call only after explicit on-device approval. The bridge restarts on success.
+bool fc_change_mode(FcClient* client, bool local);
 bool fc_begin(FcClient* client, uint32_t size, const char* package_sha256); // NULL for MP3
 bool fc_chunk(FcClient* client, uint32_t offset, const uint8_t* bytes, size_t count);
 bool fc_end(FcClient* client, const char* mp3_sha256); // NULL for package

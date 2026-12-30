@@ -65,7 +65,7 @@ rotate. Unverified mode encrypts traffic without authenticating the peer.
 
 ## Local Android TV
 
-Use USB to provision the TV's private IPv4 address. This selects local
+Use USB to provision a private IPv4 address or `auto` for LAN discovery. This selects local
 mode explicitly. No Cast discovery, Google or automatic fallback.
 Open pairing on the TV, then send the second line from USB or Flipper.
 
@@ -76,10 +76,28 @@ Open pairing on the TV, then send the second line from USB or Flipper.
 ```
 
 Compare the six-character ticket prefix with the TV and confirm there.
-The bridge polls the [Android endpoint](https://github.com/gl0wa/flippercast-receiver/blob/integration/android/API.md)
+The bridge polls the [Android endpoint](https://github.com/gl0wa/flippercast-receiver/blob/main/android/API.md)
 until accepted or timed out. The one-hour bearer token lives in RAM.
-Stop revokes it. HTTP is plaintext. Keep the LAN isolated. Reprovision
-to switch modes. No settings are read back over either serial port.
+Stop revokes it. HTTP is plaintext. Keep the LAN isolated. Wi-Fi credentials and TLS pins are never read back.
+
+With a discovery-capable APK, leave the TV pairing panel open. Send
+`{"v":1,"type":"discover"}` in local mode. The bridge looks up
+`_flippercast._tcp.local.` via mDNS. Only distinct private IPv4 addresses
+on the same subnet at TCP 8787 appear in `tv.name`. The bridge ignores
+remote labels and TXT records. Compare the numeric address with the TV
+before sending `{"v":1,"type":"local","host":"192.168.10.2","code":"123456"}`.
+The supplied host must be one of up to eight results from the latest scan
+within 120 seconds. Losing Wi-Fi clears the results. Discovery alone sends
+no HTTP request. A manual provisioned address remains available when
+multicast is blocked. The development kit 2 APK requires that manual path.
+
+Only a local UART command after device approval can switch the existing
+hybrid configuration to local discovery. Use
+`{"v":1,"type":"mode","mode":"local","confirm":true}`. The idle bridge
+retains its Cast settings in NVS and restarts. Returning to hybrid requires
+the same explicit action with `"mode":"hybrid"`. A local-only installation
+has no Cast settings and requires USB provisioning to enable hybrid.
+An active or pending session blocks the switch.
 
 ## Phone to Flipper SD through local Android TV
 

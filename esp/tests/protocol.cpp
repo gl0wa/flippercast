@@ -1,4 +1,5 @@
 #include "Protocol.h"
+#include "LocalDiscovery.h"
 #include "Media.h"
 #include <cassert>
 #include <string>
@@ -37,6 +38,35 @@ int main() {
   assert(!settings.local());
   assert(!provision(R"({"ssid":"demo","password":"short","appId":"1234abcd","unverified":true})"));
   assert(!provision(R"({"ssid":"demo\u0000bad","password":"","appId":"1234abcd","unverified":true})"));
+
+  assert(provision(R"({"ssid":"demo","password":"","mode":"local","host":"auto"})"));
+  assert(settings.local() && settings.automatic() && !settings.switchTo("hybrid"));
+  assert(!provision(R"({"ssid":"demo","password":"","mode":"local","host":"google.com"})"));
+  assert(provision(R"({"ssid":"demo","password":"","mode":"hybrid","appId":"1234abcd","unverified":true})"));
+  assert(settings.switchTo("local") && settings.automatic());
+  assert(!settings.switchTo("local") && !settings.switchTo("unknown"));
+  assert(settings.switchTo("hybrid") && settings.valid() && !settings.local());
+  assert(!strcmp(settings.appId, "1234abcd"));
+
+  fc::LocalDiscovery list;
+  const uint32_t base = 0xc0a80100, mask = 0xffffff00;
+  list.reset(0xfffffff0);
+  assert(!list.add(base, 8787, base + 1, mask));
+  assert(!list.add(base + 1, 8787, base + 1, mask));
+  assert(!list.add(base + 255, 8787, base + 1, mask));
+  assert(!list.add(base + 300, 8787, base + 1, mask));
+  assert(!list.add(0x08080808, 8787, 0x08080809, mask));
+  assert(!list.add(base + 2, 80, base + 1, mask));
+  assert(list.add(base + 2, 8787, base + 1, mask));
+  assert(!list.add(base + 2, 8787, base + 1, mask));
+  assert(list.contains(base + 2, 119983) && !list.contains(base + 2, 119984));
+  assert(!list.contains(base + 3, 10));
+  for (int i = 3; i <= 9; i++) assert(list.add(base + i, 8787, base + 1, mask));
+  assert(!list.add(base + 10, 8787, base + 1, mask));
+  list.reset(50);
+  assert(!list.contains(base + 2, 55));
+  assert(list.add(0xac1f0012, 8787, 0xac1f0011, mask));
+  assert(!list.add(0xac200012, 8787, 0xac200011, mask));
 
   fc::Survey survey;
   survey.add(1, -70);

@@ -21,11 +21,14 @@ def prompt(label):
 def settings(mode):
     data = dict(v=1, type="provision", mode=mode)
     if mode == "local":
-        ip = ipaddress.IPv4Address(prompt("Android TV LAN IPv4: "))
-        if not any(ip in ipaddress.ip_network(n) for n in
-                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-            raise ValueError
-        data["host"] = str(ip)
+        address = prompt("Android TV LAN IPv4 (Enter for local discovery): ")
+        data["host"] = "auto"
+        if address:
+            ip = ipaddress.IPv4Address(address)
+            if not any(ip in ipaddress.ip_network(n) for n in
+                       ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+                raise ValueError
+            data["host"] = str(ip)
     else:
         app_id = prompt("Registered Cast app ID: ")
         if not re.fullmatch("[0-9a-fA-F]{8}", app_id):

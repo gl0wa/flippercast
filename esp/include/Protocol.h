@@ -84,9 +84,19 @@ struct Settings {
   uint8_t unverified;
   bool local() const { return host[0]; }
 
+  bool automatic() const { return strcmp(host, "auto") == 0; }
+
+  bool switchTo(const char *mode) {
+    if (!local() && !strcmp(mode, "local")) strcpy(host, "auto");
+    else if (automatic() && *appId && !strcmp(mode, "hybrid")) host[0] = 0;
+    else return false;
+    return valid();
+  }
+
   bool valid() const {
     if (ssid[32] || !ssid[0] || password[63] || appId[8] || sha256[64] || host[15] ||
         (*password && strlen(password) < 8)) return false;
+    if (automatic()) return true;
     if (local()) {
       unsigned a, b, c, d;
       char extra;

@@ -34,6 +34,12 @@ The client suspends expansion detection while running and restores it on exit.
 
 * Open **Diagnostics** and press OK. A filled dot means recent UART activity.
   The bridge selects local or hybrid mode through explicit provisioning.
+* **Switch TV mode** restarts an idle provisioned hybrid bridge in local mode.
+  Only explicit confirmation can switch it back. A local-only board needs USB
+  setup for hybrid. Keep the receiver pairing panel open. Choose **Find local TVs**,
+  match its address, enter the six digits and compare tickets. Discovery requires
+  a receiver with DNS-SD. For the dev.2 APK or networks blocking multicast,
+  provision a numeric IPv4 address and use **Pair local TV**.
 * **Pair local TV** takes the six digits displayed on Android TV. Use arrows,
   press OK and match the six-character ticket before confirming on TV.
   **Find Cast TVs** lists up to eight hybrid targets. Select with OK.

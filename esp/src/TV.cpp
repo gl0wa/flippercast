@@ -3,15 +3,46 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include "LocalTV.h"
+#include "LocalDiscovery.h"
 
 namespace fc {
+static bool discovery;
 static LocalTV local;
+static LocalDiscovery nearby;
+
+static uint32_t packed(IPAddress ip) {
+  return uint32_t(ip[0]) << 24 | uint32_t(ip[1]) << 16 | uint32_t(ip[2]) << 8 | ip[3];
+}
+
+static void findLocal() {
+  nearby.reset(millis());
+  if (!discovery) discovery = MDNS.begin("flippercast");
+  if (!discovery) return error("mdns");
+  int count = MDNS.queryService("flippercast", "tcp");
+  StaticJsonDocument<192> reply;
+  for (int i = 0; i < count && nearby.count < 8; ++i) {
+    IPAddress ip = MDNS.IP(i);
+    if (!nearby.add(packed(ip), MDNS.port(i), packed(WiFi.localIP()), packed(WiFi.subnetMask()))) continue;
+    reply.clear();
+    reply["v"] = 1;
+    reply["type"] = "tv";
+    reply["index"] = nearby.count - 1;
+    // Show only the address to compare with the pairing panel. Ignore untrusted TXT and names.
+    reply["name"] = ip.toString();
+    event(reply);
+  }
+  reply.clear();
+  reply["v"] = 1;
+  reply["type"] = "discovered";
+  reply["count"] = nearby.count;
+  event(reply);
+}
 static esp32cast::Sender cast;
 static esp32cast::ReceiverList displays;
 static Preferences prefs;
 static std::string preferred, current;
 static IPAddress address;
-static bool network, discovery, requested, greeted, confirming;
+static bool network, requested, greeted, confirming;
 static uint32_t retry, lastHello, confirmAt;
 static String confirmSession;
 
@@ -51,6 +82,7 @@ const char *tvState() {
 
 void beginTV() {
   if (settings.local()) {
+    if (settings.automatic()) return;
     address.fromString(settings.host);
     local.begin(settings.host);
     return;
@@ -111,7 +143,20 @@ void commandTV(JsonObjectConst doc) {
       if (!local.stop()) error("revoke");
       return;
     }
+    if (local.playing() || local.pending()) return error("busy");
+    if (doc["type"] == "discover") return findLocal();
     if (doc["type"] != "local" || !text(doc["code"], 6, 6)) return error("local_mode");
+    if (doc.containsKey("host")) {
+      IPAddress selected;
+      if (!text(doc["host"], 7, 15) || !selected.fromString(doc["host"].as<const char *>()) ||
+          selected.toString() != doc["host"].as<const char *>() ||
+          !nearby.contains(packed(selected), millis())) return error("Find local TVs again");
+      address = selected;
+    } else {
+      if (settings.automatic()) return error("Find local TVs first");
+      address.fromString(settings.host);
+    }
+    local.begin(address.toString().c_str());
     String prefix = local.pair(doc["code"].as<const char *>());
     if (prefix.isEmpty()) return error("pair_failed");
     StaticJsonDocument<128> reply;
@@ -163,10 +208,11 @@ void pollTV() {
   if (!WiFi.isConnected()) {
     if (network) {
       network = requested = confirming = greeted = false;
+      nearby.reset(millis());
+      if (discovery) MDNS.end();
+      discovery = false;
       if (!settings.local()) {
         cast.close("Disconnected");
-        if (discovery) MDNS.end();
-        discovery = false;
         displays.count = 0;
       }
     }

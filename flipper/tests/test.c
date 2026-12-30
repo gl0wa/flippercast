@@ -199,6 +199,11 @@ int main(int argc, char** argv) {
     assert(fc_chunk(NULL, 17, data, 3) && strstr(sent, "\"data\":\"////\""));
     assert(fc_sample(NULL, -87) && strstr(sent, "433920000") && strstr(sent, "-87"));
     assert(!fc_sample(NULL, 1) && !fc_sample(NULL, -141));
+    assert(fc_local_at(NULL, "000123", "192.168.10.2") && strstr(sent, "\"host\":\"192.168.10.2\""));
+    assert(!fc_local_at(NULL, "000123", "192.168.10.2\""));
+    assert(!fc_local_at(NULL, "000123", "receiver.example"));
+    assert(fc_change_mode(NULL, true) && strstr(sent, "\"mode\":\"local\",\"confirm\":true"));
+    assert(fc_change_mode(NULL, false) && strstr(sent, "\"mode\":\"hybrid\""));
     assert(fc_command(NULL, FcTracks) && strstr(sent, "Selected MP3"));
     assert(feed(&rx, "{\"v\":1,\"type\":\"request\",\"action\":\"pair\",\"player\":2}\n"));
     assert(fc_request(&rx.event) == PairPad);
