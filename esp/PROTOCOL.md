@@ -30,9 +30,12 @@ launch with `confirm:true` within six seconds. Never retry automatically.
 Stop only targets an owned session. Input keys are lowercase
 `up`, `down`, `left`, `right`, `ok`, `back`. Successful input is silent.
 
-Pair opens a 30 s BLE HID gamepad window for P2. Cancel closes that
-window. Forget disconnects and removes the saved gamepad. Neither
-changes Wi-Fi. S2 reports `no_ble`. Scan starts one passive Wi-Fi survey.
+Pair opens a 30 s BLE HID gamepad window for P2 and interrupts automatic
+reconnection. Repeating Pair leaves the original deadline in place. Cancel
+or timeout resumes reconnection if a saved bond exists. Forget disconnects
+and removes the saved gamepad. If the controller lost its key, use Forget
+before Pair. These commands leave Wi-Fi unchanged. S2 reports `no_ble`.
+Scan starts one passive Wi-Fi survey.
 
 ## Example asynchronous events
 
