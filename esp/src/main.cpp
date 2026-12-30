@@ -5,6 +5,7 @@
 #include "SdRelay.h"
 #ifdef ATOMCAST_BLE
 #include "BlePad.h"
+#include "BlePadEvents.h"
 #endif
 
 SET_LOOP_TASK_STACK_SIZE(12288);
@@ -172,32 +173,13 @@ static void pollScan() {
 
 #ifdef ATOMCAST_BLE
 static void pollPad() {
-  static uint32_t last, lastSent;
-  static Pad sent{};
-  static bool wasPlaying;
-  if (millis() - last < (settings.local() ? 100u : 25u)) return;
-  last = millis();
-  Pad p = blePadRead();
-  bool changed = sent.connected != p.connected || sent.buttons != p.buttons ||
-      sent.lx != p.lx || sent.ly != p.ly || sent.rx != p.rx || sent.ry != p.ry;
-  bool joined = !wasPlaying && playing();
-  wasPlaying = playing();
-  // The TV marks a silent slot stale after three seconds. A held direction
-  // needs samples for repeat even when no new HID notification arrives.
-  const bool held = abs(p.lx) > 550 || abs(p.ly) > 550;
-  const bool refresh = millis() - lastSent >= (held ? 200u : 1000u);
-  if (!changed && !(p.connected && (joined || refresh))) return;
-  lastSent = millis();
-  sent = p;
+  static uint32_t last;
+  static BlePadEvents events;
+  const uint32_t now = millis();
+  if (now - last < (settings.local() ? 100u : 25u)) return;
+  last = now;
   StaticJsonDocument<320> doc;
-  doc["v"] = 1;
-  doc["type"] = "pad";
-  doc["player"] = 2;
-  doc["connected"] = p.connected;
-  auto axes = doc.createNestedArray("axes");
-  for (int16_t axis : {p.lx, p.ly, p.rx, p.ry}) axes.add(axis);
-  doc["buttons"] = p.buttons;
-  event(doc, true);
+  if (events.update(now, playing(), blePadRead(), doc)) event(doc, true);
 }
 #endif
 

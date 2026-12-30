@@ -6,29 +6,15 @@
 #include <Preferences.h>
 #include <XboxControllerNotificationParser.h>
 
-#include <atomic>
-
+#include "BlePadSession.h"
 #include "HidPad.h"
 
 namespace {
 const NimBLEUUID hidService(uint16_t(0x1812)), hidReport(uint16_t(0x2a4d));
-constexpr uint32_t pairWindow = 30000;
-std::atomic<uint32_t> pairUntil{0};
-std::atomic<bool> forgetting{false};
-enum class State { Idle, Pairing, Connecting, Reconnecting, Playing, Failed };
-std::atomic<State> state{State::Idle};
-
-portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-Pad latest{};
-
-void store(const Pad &p) {
-  portENTER_CRITICAL(&mux);
-  latest = p;
-  portEXIT_CRITICAL(&mux);
-}
+BlePadSession session;
 
 class ClientCallbacks : public NimBLEClientCallbacks {
-  void onDisconnect(NimBLEClient *, int) override { store({}); }
+  void onDisconnect(NimBLEClient *, int) override { session.disconnect(); }
 } callbacks;
 
 int16_t axis(int raw) {
@@ -39,7 +25,7 @@ int16_t axis(int raw) {
   return 0;
 }
 
-void report(NimBLERemoteCharacteristic *, uint8_t *bytes, size_t size, bool) {
+void xboxReport(uint32_t id, uint8_t *bytes, size_t size) {
   XboxControllerNotificationParser xbox;
   if (size != xbox.expectedDataLen || xbox.update(bytes, size)) return;
   Pad p{};
@@ -49,22 +35,7 @@ void report(NimBLERemoteCharacteristic *, uint8_t *bytes, size_t size, bool) {
   p.rx = axis(xbox.joyRHori);
   p.ry = axis(xbox.joyRVert);
   p.setGamepadButtons(xbox.btnA, xbox.btnB, xbox.btnLS, xbox.btnRS, xbox.btnLB, xbox.btnRB);
-  store(p);
-}
-
-bool pairingOpen() {
-  uint32_t end = pairUntil.load();
-  if (!end || forgetting) return false;
-  if (int32_t(end - millis()) > 0) return true;
-  pairUntil.compare_exchange_strong(end, 0);
-  return false;
-}
-
-Pad snapshot() {
-  portENTER_CRITICAL(&mux);
-  Pad p = latest;
-  portEXIT_CRITICAL(&mux);
-  return p;
+  session.report(id, p);
 }
 
 enum class Profile : uint8_t { Generic, Xbox, Stadia };
@@ -118,13 +89,13 @@ NimBLEAddress findPairingPad(Profile& profile, const NimBLEAddress* rejected, si
   return found;
 }
 
-bool secure(NimBLEClient &client, NimBLEAddress &address, bool pairing) {
+bool secure(NimBLEClient &client, NimBLEAddress &address, bool pairing, uint32_t id) {
   // Start security once. secureConnection() would retry with fresh pairing
-  // automatically on a missing key, which requires a new local hold here.
-  if (pairing ? !pairingOpen() : !NimBLEDevice::isBonded(address)) return false;
+  // automatically on a missing key. Require local Forget and Pair instead.
+  if (!session.active(id, millis()) || (!pairing && !NimBLEDevice::isBonded(address))) return false;
   if (!NimBLEDevice::startSecurity(client.getConnHandle())) return false;
   uint32_t started = millis();
-  while (!forgetting && (!pairing || pairingOpen()) && client.isConnected() && millis() - started < 8000) {
+  while (session.active(id, millis()) && client.isConnected() && millis() - started < 8000) {
     auto info = client.getConnInfo();
     if (info.isEncrypted() && info.isBonded()) {
       const auto identity = info.getIdAddress();
@@ -150,7 +121,7 @@ Profile identify(NimBLEClient& client, Profile fallback) {
   return fallback;
 }
 
-bool subscribeHid(NimBLERemoteService& hid, Profile profile) {
+bool subscribeHid(NimBLERemoteService& hid, Profile profile, uint32_t id) {
   const auto& characteristics = hid.getCharacteristics(true);
   auto map = hid.getCharacteristic(NimBLEUUID(uint16_t(0x2a4b)));
   if (!map) {
@@ -160,6 +131,7 @@ bool subscribeHid(NimBLERemoteService& hid, Profile profile) {
   const auto descriptor = map->readValue();
   Serial.printf("BLE HID report map %u bytes\n", unsigned(descriptor.size()));
   for (auto c : characteristics) {
+    if (!session.active(id, millis())) return false;
     if (c->getUUID() != hidReport || !c->canNotify()) continue;
     auto reference = c->getDescriptor(NimBLEUUID(uint16_t(0x2908)));
     if (!reference) continue;
@@ -170,9 +142,9 @@ bool subscribeHid(NimBLERemoteService& hid, Profile profile) {
       Serial.printf("BLE HID report %u has no supported gamepad layout\n", unsigned(ref.data()[0]));
       continue;
     }
-    if (c->subscribe(true, [decoder](NimBLERemoteCharacteristic*, uint8_t* bytes, size_t size, bool) {
+    if (c->subscribe(true, [decoder, id](NimBLERemoteCharacteristic*, uint8_t* bytes, size_t size, bool) {
           Pad p{};
-          if (decoder.decode(bytes, size, p)) store(p);
+          if (decoder.decode(bytes, size, p)) session.report(id, p);
         }, true)) {
       Serial.printf("BLE HID input subscribed to report %u\n", unsigned(ref.data()[0]));
       return true;
@@ -182,24 +154,27 @@ bool subscribeHid(NimBLERemoteService& hid, Profile profile) {
   return false;
 }
 
-bool subscribe(NimBLEClient &client, Profile profile, bool pairing) {
+bool subscribe(NimBLEClient &client, Profile profile, uint32_t id) {
   auto hid = client.getService(hidService);
   if (!hid) {
     Serial.println("BLE HID service missing");
     return false;
   }
-  bool subscribed = subscribeHid(*hid, profile);
+  bool subscribed = subscribeHid(*hid, profile, id);
   if (!subscribed && profile == Profile::Xbox) {
     for (auto c : hid->getCharacteristics(true)) {
+      if (!session.active(id, millis())) return false;
       if (c->getUUID() != hidReport || !c->canNotify()) continue;
       if (c->canRead()) c->readValue();
-      if (c->subscribe(true, report, true)) subscribed = true;
+      if (c->subscribe(true, [id](NimBLERemoteCharacteristic*, uint8_t* bytes, size_t size, bool) {
+            xboxReport(id, bytes, size);
+          }, true)) subscribed = true;
     }
   }
   if (!subscribed) return false;
   uint32_t started = millis();
-  while (!forgetting && (!pairing || pairingOpen()) && client.isConnected() && millis() - started < 10000) {
-    if (snapshot().connected) return true;
+  while (session.active(id, millis()) && client.isConnected() && millis() - started < 10000) {
+    if (session.validate(id, millis())) return true;
     delay(25);
   }
   Serial.println("BLE no usable input report received");
@@ -212,7 +187,7 @@ void worker(void *) {
   Preferences saved;
   auto client = NimBLEDevice::createClient();
   if (!client || !saved.begin("fc-ble")) {
-    state = State::Failed;
+    session.fail();
     vTaskDelete(nullptr);
     return;
   }
@@ -231,20 +206,29 @@ void worker(void *) {
   size_t rejectedCount = 0;
   uint32_t rejectedWindow = 0;
   for (;;) {
-    if (forgetting) {
+    if (session.needsForget()) {
       // Only remove this bridge's peer. Do not clear unrelated NimBLE bonds.
       if ((!known.isNull() && NimBLEDevice::isBonded(known) && !NimBLEDevice::deleteBond(known)) ||
           !saved.clear()) {
-        state = State::Failed;
+        session.fail();
         delay(1000);
         continue;
       }
       peer = {};
       known = NimBLEAddress{};
-      forgetting = false;
+      session.forgotten();
     }
-    const bool pairing = pairingOpen();
-    const auto window = pairUntil.load();
+    // NimBLE disconnect is asynchronous. Let the old callback finish
+    // before assigning a new attempt to this client.
+    if (client->getConnHandle() != BLE_HS_CONN_HANDLE_NONE) {
+      if (client->isConnected()) client->disconnect();
+      delay(100);
+      continue;
+    }
+    const bool bonded = !known.isNull() && NimBLEDevice::isBonded(known);
+    session.setSaved(bonded);
+    const auto window = session.window(millis());
+    const bool pairing = window != 0;
     if (window != rejectedWindow) {
       rejectedWindow = window;
       rejectedCount = 0;
@@ -252,102 +236,74 @@ void worker(void *) {
     NimBLEAddress address = known;
     Profile profile = peer.profile;
     if (pairing) {
-      state = State::Pairing;
       address = findPairingPad(profile, rejected, rejectedCount);
-      if (address.isNull() || !pairingOpen()) {
+      if (address.isNull()) {
         delay(50);
         continue;
       }
-      if (NimBLEDevice::isBonded(address) && !NimBLEDevice::deleteBond(address)) continue;
-      state = State::Connecting;
-    } else if (known.isNull() || !NimBLEDevice::isBonded(known)) {
-      state = State::Idle;
+    } else if (!bonded) {
       delay(100);
       continue;
-    } else {
-      state = State::Reconnecting;
     }
 
-    // Bond only inside the local window. Reconnect still requires encryption
-    // using the saved bond.
-    NimBLEDevice::setSecurityAuth(pairing, false, true);
+    const auto id = session.begin(window, millis());
+    if (!id) continue;
     const auto advertised = address;
+    // Do not erase an existing bond just because its advertisement was
+    // seen in a scan. Forget explicitly before repairing a lost key.
+    const bool existing = pairing && NimBLEDevice::isBonded(address);
+    const bool newBond = pairing && !existing;
+    NimBLEDevice::setSecurityAuth(newBond, false, true);
     if (pairing) Serial.printf("BLE connecting to %s\n", profileName(profile));
-    const bool connected = client->connect(address);
-    const bool encrypted = connected && secure(*client, address, pairing);
+    const bool connected = (!existing || address == known) && session.active(id, millis()) &&
+                           client->connect(address);
+    const bool encrypted = connected && secure(*client, address, newBond, id);
     if (pairing && !connected) Serial.println("BLE connection failed");
     if (pairing && connected && !encrypted) Serial.println("BLE pairing or encryption failed");
-    if (encrypted && pairing && profile != Profile::Xbox) profile = identify(*client, profile);
-    bool ready = encrypted && subscribe(*client, profile, pairing) && !forgetting;
+    if (encrypted && pairing && profile != Profile::Xbox && session.active(id, millis()))
+      profile = identify(*client, profile);
+    bool ready = encrypted && session.active(id, millis()) && subscribe(*client, profile, id);
     if (ready && pairing) {
-      uint32_t expected = window;
-      ready = pairingOpen() && pairUntil.compare_exchange_strong(expected, 0);
-    }
-    if (ready) {
-      if (pairing) {
-        Peer next;
-        next.address = *address.getBase();
-        next.profile = profile;
-        if (saved.putBytes("pad", &next, sizeof next) == sizeof next) {
-          if (!known.isNull() && known != address) NimBLEDevice::deleteBond(known);
-          peer = next;
-          known = address;
-        } else {
-          ready = false;
-        }
+      Peer next;
+      next.address = *address.getBase();
+      next.profile = profile;
+      if (saved.putBytes("pad", &next, sizeof next) == sizeof next) {
+        if (!known.isNull() && known != address) NimBLEDevice::deleteBond(known);
+        peer = next;
+        known = address;
+        session.setSaved(true);
+      } else {
+        ready = false;
       }
     }
-    if (ready) {
-      state = State::Playing;
+    if (ready && session.play(id)) {
       Serial.println("BLE gamepad connected");
-      while (client->isConnected() && !forgetting) delay(50);
+      while (client->isConnected() && session.active(id, millis())) delay(50);
       Serial.println("BLE gamepad disconnected");
     }
+    session.disconnect();
     if (client->isConnected()) client->disconnect();
     if (pairing && !ready) {
-      if (address != known && NimBLEDevice::isBonded(address)) NimBLEDevice::deleteBond(address);
+      if (newBond && (!bonded || address != known) && NimBLEDevice::isBonded(address))
+        NimBLEDevice::deleteBond(address);
       if (rejectedCount < sizeof rejected / sizeof rejected[0]) rejected[rejectedCount++] = advertised;
     }
-    store({});
-    state = pairingOpen() ? State::Pairing : State::Reconnecting;
-    for (int i = 0; i < 40 && !forgetting && !pairingOpen(); ++i) delay(100);
+    for (int i = 0; i < 40 && !session.needsForget() && !session.window(millis()); ++i) delay(100);
   }
 }
 }  // namespace
 
 void blePadBegin() {
   if (!NimBLEDevice::init("FlipperCast")) {
-    state = State::Failed;
+    session.fail();
     return;
   }
-  if (xTaskCreate(worker, "ble-pad", 6144, nullptr, 1, nullptr) != pdPASS) state = State::Failed;
+  if (xTaskCreate(worker, "ble-pad", 6144, nullptr, 1, nullptr) != pdPASS) session.fail();
 }
 
-bool blePadPair() {
-  if (forgetting) return false;
-  if (state == State::Idle || state == State::Reconnecting) {
-    pairUntil = millis() + pairWindow;
-    Serial.println("BLE pairing window open");
-    return true;
-  }
-  return pairingOpen();
-}
-
-void blePadCancel() { pairUntil = 0; }
-
-void blePadForget() {
-  forgetting = true;
-  blePadCancel();
-}
-
-Pad blePadRead() { return !forgetting && state == State::Playing ? snapshot() : Pad{}; }
-
-const char *blePadStatus() {
-  if (state == State::Failed) return "failed";
-  if (forgetting) return "forgetting";
-  if (state == State::Playing) return "connected";
-  if (pairingOpen()) return state == State::Connecting ? "connecting" : "pairing";
-  if (state == State::Reconnecting) return "reconnecting";
-  return "idle";
-}
+bool blePadPair() { return session.pair(millis()); }
+void blePadCancel() { session.cancel(); }
+void blePadForget() { session.forget(); }
+Pad blePadRead() { return session.read(); }
+const char *blePadStatus() { return session.status(millis()); }
 #endif
