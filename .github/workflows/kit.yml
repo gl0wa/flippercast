@@ -1,18 +1,24 @@
 name: Development kit
 on:
   pull_request:
-    paths: [bootstrap.py, test_bootstrap.py, downloads.sha256, .github/workflows/kit.yml]
+    paths: [bootstrap.py, test_bootstrap.py, verify_kit.py, test_kit_quality.py, installer/flash.py, downloads.sha256, .github/workflows/kit.yml]
+  workflow_dispatch:
   push:
     branches: [main]
-    paths: [bootstrap.py, test_bootstrap.py, downloads.sha256, .github/workflows/kit.yml]
+    paths: [bootstrap.py, test_bootstrap.py, verify_kit.py, test_kit_quality.py, installer/flash.py, downloads.sha256, .github/workflows/kit.yml]
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: python3 -m unittest test_bootstrap
-      - run: python3 bootstrap.py
+      - name: Test release selection, interruption and unsafe archives
+        run: |
+          python3 -m unittest test_bootstrap test_kit_quality
+          python3 -m unittest discover -s installer
+      - name: Verify all pinned release downloads and inspect their contents
+        run: python3 verify_kit.py

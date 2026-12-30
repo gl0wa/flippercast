@@ -2,7 +2,7 @@
 
 Browse a TV catalogue, build an app on a phone and send a reviewed package to Flipper Zero microSD. The Flipper owns the install decision. An ESP board carries commands between UART and the TV. No operator backend or telemetry.
 
-**Development preview.** The official S2 and Momentum 011 passed a local desktop-assisted hardware round trip. Physical TV acceptance remains open. See [measured results](docs/results.md), [wiring](docs/hardware.md), [BLE support](docs/ble.md) and [decisions and licences](docs/decisions.md).
+**Development preview.** The official S2 and Momentum 011 passed a local desktop-assisted hardware round trip. Physical TV acceptance remains open. See [measured results](docs/results.md), [release checks](docs/quality.md), [wiring](docs/hardware.md), [BLE support](docs/ble.md) and [decisions and licences](docs/decisions.md).
 
 ## Download a matched kit
 
