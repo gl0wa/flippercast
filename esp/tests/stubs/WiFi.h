@@ -1,16 +1,81 @@
 #pragma once
-#include <string>
+#include <algorithm>
+#include <cassert>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
 
-// Minimal types for testing Transfer without a radio or Arduino runtime.
-struct WiFiClient {};
-struct WiFiServer { WiFiServer(unsigned, unsigned) {} };
-struct IPAddress {};
 struct String : std::string {
   using std::string::string;
   String(std::string s) : std::string(s) {}
   bool isEmpty() const { return empty(); }
   bool reserve(size_t n) { std::string::reserve(n); return true; }
+  bool concat(char c) { push_back(c); return true; }
+  bool endsWith(const char *s) const {
+    return size() >= strlen(s) && compare(size() - strlen(s), strlen(s), s) == 0;
+  }
 };
-static uint32_t now;
+
+struct IPAddress {
+  int id;
+  bool operator!=(IPAddress other) const { return id != other.id; }
+  String toString() const { return "192.0.2.1"; }
+};
+struct Radio { IPAddress localIP() { return {1}; } };
+extern Radio WiFi;
+
+struct Socket {
+  bool listening = false, queued = false, connected = false;
+  size_t cursor = 0, writable = 1460;
+  IPAddress peer{};
+  std::string input, output;
+
+  void connect(std::string request, IPAddress address = {2}) {
+    assert(listening && !connected && !queued);
+    queued = true;
+    peer = address;
+    cursor = 0;
+    input = request;
+    output.clear();
+  }
+};
+inline Socket &socketStub() {
+  static Socket socket;
+  return socket;
+}
+
+struct WiFiClient {
+  bool connected() { return socketStub().connected; }
+  explicit operator bool() { return connected(); }
+  int fd() { return 1; }
+  void stop() { socketStub().connected = false; }
+  IPAddress remoteIP() { return socketStub().peer; }
+  size_t available() { return socketStub().input.size() - socketStub().cursor; }
+  char read() { return socketStub().input.at(socketStub().cursor++); }
+  void print(const char *s) { socketStub().output += s; }
+  template <class... Args> void printf(const char *format, Args... args) {
+    char text[512];
+    int n = snprintf(text, sizeof text, format, args...);
+    assert(n > 0 && n < int(sizeof text));
+    print(text);
+  }
+};
+struct WiFiServer {
+  WiFiServer(unsigned port, unsigned clients) { assert(port == 8788 && clients == 1); }
+  void begin() { socketStub().listening = true; }
+  void end() { socketStub().listening = false; }
+  explicit operator bool() { return socketStub().listening; }
+  WiFiClient available() {
+    socketStub().connected = socketStub().queued;
+    socketStub().queued = false;
+    return {};
+  }
+};
+
+inline void esp_fill_random(uint8_t *bytes, size_t count) {
+  static uint8_t seed;
+  memset(bytes, ++seed, count);
+}
+extern uint32_t now;
 inline uint32_t millis() { return now; }

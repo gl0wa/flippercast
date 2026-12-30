@@ -10,7 +10,8 @@ class Transfer {
   mbedtls_sha256_context hash{};
   std::unique_ptr<char[]> package;
   char expected[65]{};
-  size_t total = 0, offset = 0;
+  size_t total = 0, offset = 0, pending = 0;
+  bool pull = false;
   bool audio = false, remote = false, waiting = false, ending = false;
   uint32_t last = 0;
   MediaServer media;
@@ -45,15 +46,18 @@ class Transfer {
     offset = 0;
     waiting = ending = false;
     audio = doc["kind"] == "mp3";
+    pull = audio && doc["seek"].is<bool>() && doc["seek"].as<bool>();
+    pending = 0;
     remote = !local && !audio;
     total = doc["size"].as<uint32_t>();
     if (mbedtls_sha256_starts_ret(&hash, 0)) return false;
     if (audio) {
       if (total > 256u * 1024 * 1024) return false;
-      String url = media.start(total, peer);
+      String url = media.start(total, peer, pull);
       if (url.isEmpty()) return false;
       String msg = "{\"v\":1,\"type\":\"media\",\"url\":\"" + url + "\"}";
       if (!send(msg.c_str())) return false;
+      if (pull) return true;
     } else {
       if (doc["kind"] != "package" || total > 16384 ||
           !fc::text(doc["sha256"], 64, 64) || !fc::hex(doc["sha256"] | "", 64)) return false;
@@ -74,6 +78,29 @@ class Transfer {
     return true;
   }
 
+  bool matches(const char *expectedHash) {
+    uint8_t digest[32];
+    if (mbedtls_sha256_finish_ret(&hash, digest)) return false;
+    char actual[65];
+    for (size_t i = 0; i < 32; ++i) snprintf(actual + i * 2, 3, "%02x", digest[i]);
+    return !strcmp(actual, expectedHash);
+  }
+
+  void requestAudio() {
+    // At most one grant. Reserve enough space even if TCP stops draining.
+    auto &ring = media.ring;
+    if (pending || !media.active() || ring.filled == ring.end) return;
+    size_t count = std::min(size_t(276), ring.end - ring.filled);
+    if (ring.room() < count) return;
+    pending = count;
+    offset = ring.filled;
+    char line[80];
+    snprintf(line, sizeof line, R"({"v":1,"type":"audio_get","offset":%zu,"count":%zu})",
+             offset, pending);
+    emit(line);
+    last = millis();
+  }
+
   bool chunk(JsonObjectConst doc) {
     if (!doc["offset"].is<uint32_t>() || doc["offset"] != offset || !fc::text(doc["data"], 4, 400))
       return false;
@@ -82,7 +109,19 @@ class Transfer {
     uint8_t bytes[300];
     if (strlen(encoded) % 4 ||
         mbedtls_base64_decode(bytes, sizeof bytes, &n, (const uint8_t *)encoded, strlen(encoded)) ||
-        !n || n > total - offset || mbedtls_sha256_update_ret(&hash, bytes, n)) return false;
+        !n || n > total - offset) return false;
+    if (pull) {
+      if (n != pending || !fc::text(doc["sha256"], 64, 64) ||
+          mbedtls_sha256_starts_ret(&hash, 0) || mbedtls_sha256_update_ret(&hash, bytes, n) ||
+          !matches(doc["sha256"].as<const char *>())) return false;
+      pending = 0;
+      // The TV may have reconnected during this UART turn. Consume the old
+      // reply but only reuse bytes that match the new request exactly.
+      auto &ring = media.ring;
+      if (!media.active() || offset != ring.filled || n > ring.end - offset) return true;
+      return ring.append(bytes, n);
+    }
+    if (mbedtls_sha256_update_ret(&hash, bytes, n)) return false;
     if (audio) {
       if (!media.ring.append(bytes, n)) return false;
     } else if (package) memcpy(package.get() + offset, bytes, n);
@@ -101,11 +140,7 @@ class Transfer {
   }
 
   bool finish(JsonObjectConst doc) {
-    uint8_t digest[32];
-    if (offset != total || mbedtls_sha256_finish_ret(&hash, digest)) return false;
-    char actual[65];
-    for (size_t i = 0; i < 32; ++i) snprintf(actual + i * 2, 3, "%02x", digest[i]);
-    if (strcmp(actual, audio ? (doc["sha256"] | "") : expected)) return false;
+    if (pull || offset != total || !matches(audio ? (doc["sha256"] | "") : expected)) return false;
     if (remote) {
       ending = waiting = true;
       return send(R"({"v":1,"type":"end"})");
@@ -135,8 +170,8 @@ class Transfer {
     media.close();
     package.reset();
     if (total && remote) send(R"({"v":1,"type":"abort"})");
-    total = 0;
-    waiting = false;
+    total = pending = 0;
+    waiting = pull = false;
     if (report) emit(R"({"v":1,"type":"error","code":"transfer","message":"Transfer failed"})");
   }
 
@@ -160,8 +195,18 @@ class Transfer {
       if (total || media.ring.total) cancel(total != 0);
       return;
     }
+    bool streaming = media.active();
     media.poll();
     if (!total) return;
+    if (pull) {
+      if (pending && millis() - last > 10000) return cancel();
+      if (!media.ring.total || millis() - last > 58000) {
+        if (streaming || pending) return cancel();
+        cancel(false);
+        return emit(R"({"v":1,"type":"audio_closed"})");
+      }
+      return requestAudio();
+    }
     if (millis() - last > (audio ? 58000u : 10000u) || (audio && !media.ring.total))
       return cancel();
     if (waiting && audio && media.ring.room() >= std::min(size_t(300), total - offset)) ack();

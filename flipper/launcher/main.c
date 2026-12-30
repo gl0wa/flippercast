@@ -292,7 +292,8 @@ static void redraw(App* a) {
         else
             ROW(0, "%lu / %lu KB", (unsigned long)a->tx.sent / 1024,
                 (unsigned long)a->tx.size / 1024);
-        ROW(1, "%lu%% sent", (unsigned long)(((uint64_t)a->tx.sent * 100) / a->tx.size));
+        ROW(1, a->tx.seekable ? "%lu%% file position" : "%lu%% sent",
+            (unsigned long)(((uint64_t)a->tx.sent * 100) / a->tx.size));
         ROW(2, "%s",
             a->tx.ending  ? "Finishing..."
             : a->tx.music ? "OK play / pause"
@@ -359,6 +360,10 @@ static void finish(App* a, bool success, const char* text) {
     storage_file_close(a->sd.file);
     message(a, text);
     if(success) a->page = Remote;
+}
+
+static bool seek_bytes(void* file, uint32_t offset) {
+    return storage_file_seek(file, offset, true);
 }
 
 static bool read_bytes(void* file, uint8_t* data, size_t n) {
@@ -433,7 +438,10 @@ static void event(App* a, const FcJson* d) {
             a->count = 0;
             a->choice = 0;
         }
-        if(!a->playing) a->request = None;
+        if(!a->playing) {
+            a->request = None;
+            if(a->page == Upload && a->tx.seekable) finish(a, false, "TV disconnected");
+        }
         if(a->playing && ((a->page == Code && *a->ticket) || (a->page == Discover && a->waiting))) {
             a->page = Remote;
             a->waiting = false;
@@ -487,7 +495,13 @@ static void event(App* a, const FcJson* d) {
         a->waiting = false;
         a->paired_window = false;
     } else if(a->page == Upload) {
-        if(TYPE("ack")) {
+        if(TYPE("audio_get")) {
+            if(!fc_audio_get(&a->tx, a->client, furi_get_tick(), d, seek_bytes, read_bytes,
+                             a->sd.file))
+                finish(a, false, "SD or range error");
+        } else if(TYPE("audio_closed") && a->tx.seekable) {
+            finish(a, true, "Audio URL expired");
+        } else if(TYPE("ack")) {
             int64_t offset;
             if(!fc_number(VALUE("offset"), &offset) ||
                !fc_ack(&a->tx, a->client, furi_get_tick(), offset, read_bytes, a->sd.file))
@@ -502,8 +516,10 @@ static void event(App* a, const FcJson* d) {
 static void browse(App* a, FcBrowse action) {
     if(!fc_browse(&a->sd, action)) return;
     if(a->sd.music) fc_command(a->client, FcTracks);
-    if(fc_start(&a->tx, a->client, furi_get_tick(), a->sd.size,
-                a->sd.music ? NULL : a->sd.package.sha))
+    bool started = a->sd.music ?
+                       fc_start_audio(&a->tx, a->client, furi_get_tick(), a->sd.size) :
+                       fc_start(&a->tx, a->client, furi_get_tick(), a->sd.size, a->sd.package.sha);
+    if(started)
         a->page = Upload;
     else
         finish(a, false, "Cannot start");

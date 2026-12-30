@@ -144,12 +144,53 @@ static bool read_bytes(void* file, uint8_t* data, size_t n) {
     return true;
 }
 
+static bool seek_fail(void* file, uint32_t offset) {
+    (void)file;
+    assert(offset == 1);
+    return false;
+}
+
+static void audio_requests(void) {
+    FcTransfer t;
+    FcReceiver rx = {0};
+    assert(!fc_start_audio(&t, NULL, 0, 0));
+    assert(!fc_start_audio(&t, NULL, 0, 268435457));
+    assert(fc_start_audio(&t, NULL, 0, 3));
+    assert(strstr(sent, "\"seek\":true"));
+    const char* invalid[] = {
+        "\"offset\":-1,\"count\":1", "\"offset\":3,\"count\":1", "\"offset\":2,\"count\":2",
+        "\"offset\":0,\"count\":0", "\"offset\":0,\"count\":277", "\"offset\":\"1\",\"count\":1",
+        "\"offset\":1,\"count\":1,\"path\":\"/ext/other\"", "\"count\":1"};
+    for(size_t i = 0; i < sizeof invalid / sizeof *invalid; i++) {
+        char line[128];
+        snprintf(line, sizeof line, "{\"v\":1,\"type\":\"audio_get\",%s}\n", invalid[i]);
+        assert(feed(&rx, line));
+        assert(!fc_audio_get(&t, NULL, 1, &rx.event, NULL, NULL, NULL));
+    }
+    assert(feed(&rx, "{\"v\":1,\"type\":\"audio_get\",\"offset\":1,\"count\":1}\n"));
+    assert(!fc_audio_get(&t, NULL, 1, &rx.event, seek_fail, NULL, NULL));
+    assert(feed(&rx, "{\"v\":1,\"type\":\"audio_get\",\"offset\":0,\"count\":3}\n"));
+    assert(!fc_audio_get(&t, NULL, 1, &rx.event, NULL, read_bytes, NULL));
+    assert(fc_audio_get(&t, NULL, 2, &rx.event, NULL, read_bytes, "abc"));
+    assert(t.sent == 3 && !fc_complete(&t));
+    assert(!fc_ack(&t, NULL, 3, 3, read_bytes, "abc"));
+
+    // A legacy bridge ACKs the begin immediately. Stay sequential from then on.
+    assert(fc_start_audio(&t, NULL, 0, 3));
+    assert(fc_ack(&t, NULL, 1, 0, read_bytes, "abc"));
+    assert(!fc_audio_get(&t, NULL, 2, &rx.event, NULL, NULL, NULL));
+    assert(fc_ack(&t, NULL, 3, 3, read_bytes, "abc") && fc_complete(&t));
+}
+
 static void transfers(void) {
     FcTransfer t;
     uint8_t bytes[FC_CHUNK] = {0};
     const char* sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     assert(!fc_start(&t, NULL, 0, 16385, sha));
     assert(fc_start(&t, NULL, 0, 3, sha));
+    FcReceiver rx = {0};
+    assert(feed(&rx, "{\"v\":1,\"type\":\"audio_get\",\"offset\":0,\"count\":3}\n"));
+    assert(!fc_audio_get(&t, NULL, 1, &rx.event, NULL, NULL, NULL));
     assert(!fc_ack(&t, NULL, 1, 1, read_bytes, "abc"));
     assert(!fc_ack(&t, NULL, 2, 0, read_bytes, NULL));
     assert(fc_ack(&t, NULL, 3, 0, read_bytes, "abc"));
@@ -223,6 +264,7 @@ int main(int argc, char** argv) {
     phone();
     test_store();
     transfers();
+    audio_requests();
     puts("wire and transfer tests passed");
     return 0;
 }

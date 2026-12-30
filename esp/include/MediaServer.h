@@ -8,13 +8,14 @@ class MediaServer {
   IPAddress tv;
   String path, header;
   uint32_t touched = 0, opened = 0;
-  bool streaming = false;
+  bool streaming = false, seekable = false;
   void respond();
   void reject(const char *reason);
 
  public:
   fc::Ring ring;
-  String start(size_t length, IPAddress peer);
+  String start(size_t length, IPAddress peer, bool pull = false);
+  bool active() const { return streaming; }
   void poll();
   void close();
 };

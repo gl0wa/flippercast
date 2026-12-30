@@ -89,7 +89,13 @@ bool fc_begin(FcClient* c, uint32_t size, const char* hash) {
           size, hash);
 }
 
-bool fc_chunk(FcClient* c, uint32_t offset, const uint8_t* bytes, size_t count) {
+bool fc_audio_begin(FcClient* c, uint32_t size) {
+    if(!size || size > 256UL * 1024 * 1024) return false;
+    FRAME("{\"v\":1,\"type\":\"begin\",\"kind\":\"mp3\",\"size\":%" PRIu32 ",\"seek\":true}\n", size);
+}
+
+static bool chunk(FcClient* c, uint32_t offset, const uint8_t* bytes, size_t count,
+                  const char* hash) {
     if(!count || count > FC_CHUNK || !bytes) return false;
     static const char alphabet[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -105,7 +111,19 @@ bool fc_chunk(FcClient* c, uint32_t offset, const uint8_t* bytes, size_t count) 
         encoded[at++] = i + 2 < count ? alphabet[x & 63] : '=';
     }
     encoded[at] = 0;
+    if(hash)
+        FRAME("{\"v\":1,\"type\":\"chunk\",\"offset\":%" PRIu32
+              ",\"data\":\"%s\",\"sha256\":\"%s\"}\n", offset, encoded, hash);
     FRAME("{\"v\":1,\"type\":\"chunk\",\"offset\":%" PRIu32 ",\"data\":\"%s\"}\n", offset, encoded);
+}
+
+bool fc_chunk(FcClient* c, uint32_t offset, const uint8_t* bytes, size_t count) {
+    return chunk(c, offset, bytes, count, NULL);
+}
+
+bool fc_audio_chunk(FcClient* c, uint32_t offset, const uint8_t* bytes, size_t count,
+                    const char* hash) {
+    return count <= FC_AUDIO_CHUNK && hash && digest(hash) && chunk(c, offset, bytes, count, hash);
 }
 
 bool fc_end(FcClient* c, const char* hash) {
