@@ -78,3 +78,59 @@ TV emulator. No physical gamepad result is implied. The matching
 was verified against the checked-in frame, channel and TV scripts.
 The dev.3 S2 and Flipper pair passed another idle passive Wi-Fi survey by
 USB and from the launcher. Survey during an active Cast session remains open.
+
+## Core dev.4 with receiver dev.5
+
+The [core release](https://github.com/gl0wa/flippercast/releases/tag/v0.1.0-dev.4)
+uses [ESP](https://github.com/gl0wa/flippercast/actions/runs/52647888589)
+and [Flipper](https://github.com/gl0wa/flippercast/actions/runs/52647888626)
+builds at e6a54fd. The firmware and workflow paths match the squash merge
+1c44deb. All eleven board and FAP downloads and the
+[receiver APK](https://github.com/gl0wa/flippercast-receiver/releases/tag/v0.1.0-dev.5)
+passed the release audit. The S2 flash verified and both Momentum FAPs
+matched the SD readback. The launcher reported 97,168 bytes of free heap
+after startup. The existing OS and Light stack stayed in place.
+
+### Silent SD transport
+
+The official S2 discovered and paired with the desktop Java test receiver.
+The launcher sent a generated 24 kbit/s MP3 from microSD over UART. An HTTP
+client on that paired computer verified the body without decoding or playing
+it. Both runs passed HEAD, four unsatisfiable or malformed ranges, a distant
+seek to byte 262144, a backward seek to byte 7, a 512-byte suffix, a dropped
+response and reconnect, the full file digest and a fresh seek after EOF.
+
+| Build | Bytes | Seconds | kbit/s | Longest interval between 1 KiB reads |
+| --- | ---: | ---: | ---: | ---: |
+| ba19a07 | 900512 | 188.09 | 38.30 | 0.53 s |
+| e6a54fd | 900512 | 188.16 | 38.29 | 0.46 s |
+
+The earlier image closed the URL after idle expiry on hardware. Host tests
+also reproduced an early timeout when the TV drained buffered bytes slowly.
+The release now uses HTTP activity for expiry, a separate 10-second UART
+reply timeout and a keepalive for the launcher. Host tests cover a 90-second
+buffer drain, failed HTTP header writes and expiry 55 seconds after progress.
+
+On e6a54fd the physical pair accepted HEAD 40 seconds after the last SD
+read, then returned the exact bytes at 400000–401024 after 76 seconds
+without any file reads. Back closed the URL while the session stayed
+connected. S2 minimum free heap was 92,552 bytes since boot. The launcher
+stopped the session and switched back to hybrid. USB reported Wi-Fi
+connected and idle after reboot. These tests did not launch a Cast app.
+
+### TV and phone
+
+The [APK build](https://github.com/gl0wa/flippercast-receiver/actions/runs/52647530034)
+at cf1760e ran on a fresh API 34 TV emulator installation. D-pad input selected
+the independent Dice snapshot, approved installation, opened the app and
+rolled. The [Pages deployment](https://github.com/gl0wa/flippercast-receiver/actions/runs/52647530021)
+matched the source index, frame, channel, TV SDK and TV script byte for byte.
+Both public catalogue landing pages, QR PNGs and indexes matched source.
+
+The 22 browser and protocol tests passed on macOS and Linux. A new offline
+test at db6245a intercepted requests from clean phone and TV contexts.
+The only attempted external request followed explicit web import consent
+and was denied. Draft backup, restore in a fresh context, TV installation,
+update and keyboard input passed. This covers browser behavior. Physical
+WAN isolation, TV playback, continuous buffering, physical keys, card
+removal and a multi-track SD queue still require separate evidence.
