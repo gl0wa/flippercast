@@ -276,7 +276,7 @@ and audio playback.
 
 | Profile | USB | Flipper UART | SD flash | TV | SD | BLE coexistence | Peak RAM / current |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| flipper-s2 | U | U | U | U | U | N/A | U |
+| flipper-s2 | Pass | Pass | U | Launch blocked | Install pass, audio transport only | N/A | [Heap samples](results.md), current U |
 | wroom | U | U | N/A¹ | U | U | U | U |
 | s3-n8 | U | U | N/A¹ | U | U | U | U |
 | s3-n16r8 | U | U | N/A¹ | U | U | U | U |
