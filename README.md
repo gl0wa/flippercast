@@ -33,7 +33,7 @@ python3 bootstrap.py
 
 This downloads the official S2 image and stock 1.5.1 FAPs to a new flippercast-kit directory. It verifies [pinned digests](downloads.sha256) before publishing the directory and never flashes hardware. Use `--firmware mntm-011` for Momentum 011 and `--help` for the other board profiles. The kit contains exactly two archives. No TV developer options or debugging connection is needed.
 
-* [Core dev.6](https://github.com/gl0wa/flippercast/releases/tag/v0.1.0-dev.6) · [Public builds](https://github.com/gl0wa/flippercast/actions) · [ESP source and provisioning](esp/) · [USB installer and recovery](installer/) · [FAPs and client](flipper/)
+* [Core dev.7](https://github.com/gl0wa/flippercast/releases/tag/v0.1.0-dev.7) · [Public builds](https://github.com/gl0wa/flippercast/actions) · [ESP source and provisioning](esp/) · [USB installer and recovery](installer/) · [FAPs and client](flipper/)
 * [Browser Studio](https://gl0wa.github.io/flippercast-receiver/studio/) · [Cast console settings and launch checklist](https://github.com/gl0wa/flippercast-receiver#hybrid-registration-for-development)
 * [SDK 1.1](https://github.com/gl0wa/flippercast-sdk/tree/bd73d4f16192ffd62c3680626453e17ddec90072) · [Reference apps and Workshop](https://github.com/gl0wa/flippercast-apps/tree/1952de989ca002d3b7bc35c8e15f885cb58fae4f) · [Official index](https://gl0wa.github.io/flippercast-catalog/catalog.json) · [Independent Dice index](https://gl0wa.github.io/flippercast-dice/catalog.json)
 

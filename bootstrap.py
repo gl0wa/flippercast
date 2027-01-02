@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 
 MAX_DOWNLOAD = 64 * 1024 * 1024
-RELEASE = "v0.1.0-dev.6"
+RELEASE = "v0.1.0-dev.7"
 ASSET = re.compile(r"(?:esp-[a-z0-9-]+|flipper-f7-(?:stock|mntm-011))[.]zip")
 
 
