@@ -466,6 +466,36 @@ int main(void) {
     Storage s = {0};
     File file = {.storage = &s};
     App app = {.sd = {.storage = &s, .file = &file}};
+    // The sample prompt must never stop the UART heartbeat, allow a
+    // queued OK to confirm unseen, or survive a transport change.
+    App radio = {.page = Remote};
+    const char* request = "{\"v\":1,\"type\":\"request\",\"action\":\"scan\",\"band\":\"subghz\"}";
+    for(int i = 0; i < 4; i++) {
+        connected(&radio, 42);
+        receive(&radio, request);
+        press(&radio, InputKeyOk, InputTypeLong);
+        press(&radio, InputKeyOk, InputTypeShort);
+        assert(radio.reviewing_sample && !*output);
+        redraw(&radio);
+        assert(radio.sample_visible);
+        now += 5000;
+        connected(&radio, 42);
+        tick(&radio);
+        assert(radio.sample_visible);
+        if(i == 0) connected(&radio, 43);
+        if(i == 1) press(&radio, InputKeyBack, InputTypeShort);
+        if(i == 2) {
+            now += 10000;
+            connected(&radio, 42);
+            tick(&radio);
+        }
+        if(i == 3) {
+            press(&radio, InputKeyOk, InputTypeShort);
+            assert(strstr(output, "subghz") && strstr(output, "-80"));
+        }
+        assert(!radio.reviewing_sample && !radio.sample_visible && !radio.request);
+        assert(radio.readings == (i == 3));
+    }
     remote(&app);
     library(&app);
     assert(!indexes && !file.open);
