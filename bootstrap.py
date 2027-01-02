@@ -9,7 +9,7 @@ from urllib.request import urlopen
 
 MAX_DOWNLOAD = 64 * 1024 * 1024
 RELEASES = {
-    "flippercast": "v0.1.0-dev.4",
+    "flippercast": "v0.1.0-dev.6",
     "flippercast-receiver": "v0.1.0-dev.5",
 }
 
@@ -47,13 +47,17 @@ def main():
     parser.add_argument("--board", choices=[n[4:-4] for n in hashes if n.startswith("esp-")], default="flipper-s2")
     parser.add_argument("--firmware", choices=["stock", "mntm-011"], default="stock")
     parser.add_argument("--output", type=Path, default=Path("flippercast-kit"))
+    parser.add_argument("--with-android", action="store_true", help="Also download the optional offline Android TV app")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new output directory")
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         stage = Path(tmp) / "kit"
         stage.mkdir()
-        for name in (f"esp-{args.board}.zip", f"flipper-f7-{args.firmware}.zip", "flippercast-tv-debug.apk"):
+        names = [f"esp-{args.board}.zip", f"flipper-f7-{args.firmware}.zip"]
+        if args.with_android:
+            names.append("flippercast-tv-debug.apk")
+        for name in names:
             fetch(name, hashes[name], stage)
         stage.rename(args.output)
 

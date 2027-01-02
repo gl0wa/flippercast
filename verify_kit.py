@@ -12,7 +12,8 @@ import bootstrap
 from installer import flash
 
 ROOT = Path(__file__).resolve().parent
-CORE_BUILD = "e6a54fdbce37023c99f90794d2d03de65586de22"
+FAP_BUILD = "61b51941a3d19479cc5bbc7e3502eedc8b813791"
+CORE_BUILD = "836c390b97d690663aaead28116ee73fcbcda8ab"
 APIS = {"stock": (88, 2), "mntm-011": (86, 0)}
 APK = "flippercast-tv-debug.apk"
 FAPS = {"flippercast.fap": "FlipperCast", "show_on_tv.fap": "Show on TV"}
@@ -114,7 +115,7 @@ def check_bundle(path):
             firmware = name[len("flipper-f7-"):-4]
             api = APIS[firmware]
             check_provenance(archive.read("provenance.txt"),
-                             f"FlipperCast {CORE_BUILD} for Flipper Zero f7 {firmware} API {api[0]}.{api[1]}")
+                             f"FlipperCast {FAP_BUILD} for Flipper Zero f7 {firmware} API {api[0]}.{api[1]}")
             for file, label in FAPS.items():
                 check_fap(archive.read(file), label, api)
 
