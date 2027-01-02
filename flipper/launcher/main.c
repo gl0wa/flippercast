@@ -110,7 +110,7 @@ typedef struct {
     int rssi[3];
     unsigned readings;
     uint32_t sampled;
-    unsigned events;
+    bool status_seen;
 } App;
 
 static void diagram(Canvas* canvas, const Pad* pad) {
@@ -196,14 +196,19 @@ static bool expired(uint32_t since, uint32_t ms) {
     return furi_get_tick() - since >= furi_ms_to_ticks(ms);
 }
 
+// Only bridge status establishes connectivity. Pad and scan events may continue offline.
+static bool status_current(const App* a) {
+    return a->status_seen && !expired(a->last_status, 10000);
+}
+
 static TvAction connection(const App* a) {
-    return tv_action(a->events && !expired(a->last_rx, 10000), a->wifi, a->playing, a->mode);
+    return tv_action(status_current(a), a->wifi, a->playing, a->mode);
 }
 
 #define ROW(n, ...) snprintf(s.row[n], RowWidth, __VA_ARGS__)
 
 static void redraw(App* a) {
-    Screen s = {.selected = -1, .online = a->events && !expired(a->last_rx, 10000)};
+    Screen s = {.selected = -1, .online = status_current(a)};
     a->prompt_visible = a->page == Remote && a->sharing == Asking;
     a->sample_visible = a->page == Remote && a->reviewing_sample;
     a->offer_visible = a->page == Inbox && a->inbox.size && !a->inbox.bytes;
@@ -297,7 +302,7 @@ static void redraw(App* a) {
             ROW(2, "Hold OK to review");
         } else {
             ROW(1, "Arrows + OK select");
-            ROW(2, "Tap Back for TV");
+            ROW(2, "Tap Back to go back");
         }
         ROW(3, "Hold Back for menu");
         break;
@@ -660,7 +665,6 @@ static void event(App* a, const FcJson* d) {
     const FcNode* root = d->nodes + 1;
     const char* type = TEXT("type");
     check_session(a);
-    a->events++;
     a->last_rx = furi_get_tick();
     if(TYPE("sd_offer")) {
         // Queue only metadata. A TV, phone or serial peer cannot open a dialog.
@@ -686,6 +690,7 @@ static void event(App* a, const FcJson* d) {
         bool playing = a->wifi && VALUE("playing")->kind == 't';
         unsigned session = number(VALUE("session"), 1, INT32_MAX, 0);
         if(!playing || a->session != session || strcmp(a->mode, TEXT("mode"))) end_session(a);
+        a->status_seen = true;
         a->last_status = a->last_rx;
         a->playing = playing;
         a->session = playing ? session : 0;
@@ -705,8 +710,14 @@ static void event(App* a, const FcJson* d) {
             COPY(a->last, "TV connected");
         }
     } else if(TYPE("state") && a->page == Remote) {
-        int focus = number(VALUE("focus"), 0, 9999, -1);
-        if(focus >= 0) snprintf(a->last, sizeof a->last, "%.13s #%d", TEXT("screen"), focus + 1);
+        const char* screen = TEXT("screen");
+        const char* label = !strcmp(screen, "discover")  ? "Browse TV apps"
+                            : !strcmp(screen, "installed") ? "Your apps"
+                            : !strcmp(screen, "app")       ? "App open on TV"
+                            : !strcmp(screen, "details")   ? "App details"
+                            : !strcmp(screen, "confirm")   ? "Review on TV"
+                                                           : "TV connected";
+        COPY(a->last, label);
     } else if(TYPE("request") && a->playing && !strcmp(TEXT("action"), "library")) {
         char frame[FC_FRAME];
         if(a->session && !strcmp(a->mode, "hybrid") && fc_bookmarks(a->sd.storage, d, frame))
@@ -749,8 +760,16 @@ static void event(App* a, const FcJson* d) {
         const char* code = *TEXT("code") ? TEXT("code") : "Bridge error";
         if(!strcmp(code, "connect")) a->check_pin = true;
         if(!strcmp(code, "disconnected") || !strcmp(code, "not_connected") ||
-           !strcmp(code, "offline"))
+           !strcmp(code, "offline")) {
+            bool remote = a->page == Remote;
             end_session(a);
+            if(remote) {
+                a->page = Guide;
+                a->waiting = a->paired_window = false;
+                fc_command(a->client, FcStatus);
+                return;
+            }
+        }
         if(a->inbox.bytes)
             inbox_finish(a, FcFailedResult, code);
         else if(a->tx.size)
@@ -826,7 +845,9 @@ static void select_item(App* a) {
         COPY(a->last, "");
         break;
     case Find:
-        if(connection(a) == CheckBoard || connection(a) == CheckWifi)
+        if(a->playing)
+            message(a, "Stop session first");
+        else if(connection(a) == CheckBoard || connection(a) == CheckWifi)
             a->page = Guide;
         else
             discover(a);
@@ -1071,6 +1092,11 @@ static bool keypress(App* a, InputEvent e) {
         }
         break;
     case Discover:
+        // A session may have started while the picker was open.
+        if(a->playing) {
+            a->page = Guide;
+            break;
+        }
         if(!a->count && a->found && !a->waiting && k == InputKeyOk) discover(a);
         if(!a->count || a->waiting) break;
         if(k == InputKeyDown) a->choice = (a->choice + 1) % a->count;
@@ -1154,7 +1180,7 @@ static void tick(App* a) {
         answer_share(a, false);
     if(a->tx.size && expired(a->tx.since, a->tx.music ? 65000 : 12000))
         finish(a, false, "Transfer timed out");
-    if(a->events && expired(a->last_rx, 10000)) {
+    if(!status_current(a)) {
         a->pad.connected = false;
         a->wifi = false;
         COPY(a->cast, "offline");
