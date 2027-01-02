@@ -37,6 +37,27 @@ manifest, digest and provenance checks.
 * These tests exercise renewal using generated certificates. They do not
   establish that a natural renewal occurred during the hardware test.
 
+### Hardware and HDMI audio
+
+The dev.8 public S2 image passed flash verification on the official board.
+The Momentum 011 launcher matched the public build on microSD readback.
+Both a Streamer and an Ultra launched the registered receiver. The bridge
+reported one remembered identity after connecting to the first device and
+two after the second. Both persisted across a board restart. The Streamer
+then launched again using its saved signing key, with no USB provisioning
+or fingerprint change. No TV app was installed.
+
+A silent MP3 can test transfer and seeking, but progress alone cannot prove
+audio output. For an audible check we used a generated 16-second, 24 kbit/s
+mono MP3 on Flipper microSD with eight short 660 Hz pulses, two seconds
+apart. The decoded file peaked at −20.4 dBFS. After session consent and
+playback from the TV catalogue, the Ultra's digital HDMI capture contained
+all eight pulses at two-second intervals. The first arrived about eight
+seconds after the play command. Capture peak was −30.2 dBFS at the existing
+output level. No volume settings changed. This measures the Ultra HDMI
+signal only. Speaker output, other receivers and higher bitrates need
+separate testing.
+
 ## Chromecast-only kit 7
 
 The [Flipper build](https://github.com/gl0wa/flippercast/actions/runs/53296488535)
