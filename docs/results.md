@@ -16,6 +16,32 @@ A pass covers the named path only. The physical board, emulator and desktop rece
 | Phone | Chrome 448 × 998, real companion with Java receiver on desktop | Import, authoring, consent and SD readback passed. No physical Pixel or camera test |
 | Controllers | Built-in buttons tested. Browser and JVM simulations | External BLE, gamepad bonding, actual P2, TV remote events and reconnect unverified |
 
+## Chromecast-only kit 7
+
+The [Flipper build](https://github.com/gl0wa/flippercast/actions/runs/53296488535)
+and [nine ESP builds](https://github.com/gl0wa/flippercast/actions/runs/53296488537)
+use 8326b15. The [web receiver](https://github.com/gl0wa/flippercast-receiver/actions/runs/53295970964)
+uses 138ba62. All eleven release downloads passed digest, target and provenance
+checks. The Momentum 011 launcher was read back from microSD and the official
+S2 flash verified. After reboot, Wi-Fi and the configured Cast profile survived.
+Other board and stock FAP results for this revision are builds only.
+
+* On a Google TV Streamer with a rotated leaf certificate, a verified pin
+  refresh restored the connection. Selecting the TV reached the replacement
+  countdown and leaving it unanswered returned the retry screen. The current
+  TV app was left alone. This is a handshake and timeout check only.
+* On an idle Chromecast Ultra, the Flipper confirmed the replacement prompt.
+  HDMI capture showed the Google Cast catalogue and a previously pinned card.
+  Flipper button events opened all 21 titles in order during one session.
+  A second visit to SD MP3 Player showed the consent prompt on the Flipper.
+  After approval the TV showed generated test tracks, search and queue controls.
+  This run covers browsing. Playback endurance and external controller
+  compatibility remain unverified.
+* The staged receiver passed 135 host tests, including interaction coverage
+  for every bundled app and a Cast-only traversal without a native TV service.
+  The published frame, channel, entry page and main TV scripts and styles
+  matched the tested files. Internet is required at Cast startup.
+
 ## Chromecast usability pass after kit 6
 
 The [launcher build](https://github.com/gl0wa/flippercast/actions/runs/53230121358)
