@@ -3,8 +3,10 @@
 Flipper USART at 115200 baud, 8N1, 3.3 V. One compact UTF-8 JSON object
 per LF (CRLF accepted), up to 511 bytes excluding LF. Ignore boot noise
 and unknown events. Every object has integer `v` 1 and string `type`.
-No command echo. USB console accepts the same requests, plus provisioning.
-Filter USB output for JSON lines because esp32-cast also logs diagnostics.
+No command echo. USB supports provisioning and bridge diagnostics. The
+private SD protocols below require the Flipper UART. Discovery labels,
+pairing tickets, receiver feedback and transfer events stay off USB.
+The PlatformIO build disables the Cast sender's raw console diagnostics.
 
 ## Requests
 
@@ -40,7 +42,7 @@ Scan starts one passive Wi-Fi survey.
 ## Example asynchronous events
 
 ```jsonl
-{"v":1,"type":"status","wifi":true,"configured":true,"cast":"connected","playing":true,"ble":"idle"}
+{"v":1,"type":"status","wifi":true,"configured":true,"cast":"connected","playing":true,"session":12345,"ble":"idle"}
 {"v":1,"type":"tv","index":0,"name":"Demo TV"}
 {"v":1,"type":"discovered","count":1}
 {"v":1,"type":"error","code":"replace"}
@@ -169,6 +171,51 @@ validates SDK compatibility and installation separately.
 ```
 
 Only send a Sub-GHz sample after Flipper user consent.
+
+### Hybrid SD browsing and library
+
+The bridge reports a non-secret `status.session` number on the Flipper
+UART. It is zero while disconnected. A new connection or a change of Cast
+session or transport gets a fresh number in 1–2147483647. Clear consent,
+open files and cached IDs when the number changes. It is neither the
+Cast session ID nor an authentication credential.
+
+Only the connected hybrid TV may send the following requests. The ESP
+checks and forwards them to the launcher. Replies travel from UART back
+to the TV. Both directions use compact JSON up to 500 UTF-8 bytes with
+literal strings, exact field sets and no duplicate keys. Integers `seq`
+and `id` are 1–65535 and `page` is 0–65535.
+
+```jsonl
+{"v":1,"type":"request","action":"music","command":"list","seq":1,"page":0}
+{"v":1,"type":"music","seq":1,"status":"waiting"}
+{"v":1,"type":"music","seq":1,"status":"page","page":0,"more":false,"items":[{"id":3,"title":"Test"}]}
+{"v":1,"type":"request","action":"music","command":"play","seq":2,"id":3}
+{"v":1,"type":"music","seq":2,"status":"playing"}
+{"v":1,"type":"request","action":"music","command":"close","seq":3}
+{"v":1,"type":"music","seq":3,"status":"closed"}
+```
+
+The launcher asks for sharing consent before returning titles. A page
+contains at most four opaque IDs and titles of 1–64 UTF-8 bytes. Exclude
+paths, double quotes, controls, bidi and invisible formatting characters.
+Other four-field statuses are `denied`, `busy`, `missing`, `error` and
+`unsupported`. A valid play or close ends the current audio endpoint and
+discards any outstanding read. A new play uses the seekable exchange
+below with a fresh URL. The legacy `player` list request remains available
+for manual selection.
+
+```jsonl
+{"v":1,"type":"request","action":"library","command":"list","page":0}
+{"v":1,"type":"library","status":"page","page":0,"more":false,"hashes":[]}
+{"v":1,"type":"request","action":"library","command":"save","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}
+{"v":1,"type":"library","status":"saved","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}
+```
+
+A library page holds up to five lowercase 64-digit SHA-256 values.
+`remove` uses the same fields as `save`. The response is `saved`, `removed`
+or `error` with that digest. The example uses a synthetic digest. The TV
+checks bundled package identity and handles permissions separately.
 
 ### Seekable MP3
 

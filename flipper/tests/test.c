@@ -1,6 +1,7 @@
 #include "../client/wire.h"
 #include "../launcher/package.h"
 #include "../launcher/request.h"
+#include "../launcher/guide.h"
 #include "../launcher/inbox.h"
 #include "../example/demo.h"
 #include <assert.h>
@@ -216,6 +217,32 @@ static void transfers(void) {
     assert(fc_complete(&t));
 }
 
+static void guide(void) {
+    // A stale active session must never route buttons to the TV.
+    assert(tv_action(false, true, true, "local") == CheckBoard);
+    assert(tv_action(true, false, true, "local") == CheckWifi);
+    assert(tv_action(true, true, false, "local") == FindLocal);
+    assert(tv_action(true, true, false, "hybrid") == FindCast);
+    assert(tv_action(true, true, true, "local") == OpenRemote);
+    char rows[4][RowWidth];
+    for(TvAction action = CheckBoard; action <= OpenRemote; action++) {
+        const char* title = tv_guide(action, rows);
+        assert(*title && strlen(title) <= 16);
+        for(unsigned i = 0; i < 4; i++)
+            assert(*rows[i] && strlen(rows[i]) <= 20);
+        assert(strstr(rows[2], "OK") && strstr(rows[3], "Back"));
+    }
+    for(unsigned cursor = 0; cursor < 6; cursor++) {
+        tv_digits(rows[0], "012345", cursor);
+        assert(strlen(rows[0]) == 18);
+        for(unsigned i = 0; i < 6; i++) {
+            assert(rows[0][i * 3] == (i == cursor ? '[' : ' '));
+            assert(rows[0][i * 3 + 1] == '0' + (int)i);
+            assert(rows[0][i * 3 + 2] == (i == cursor ? ']' : ' '));
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     if(argc > 1) return validate(argv[1], argc > 2 ? argv[2] : NULL);
     FcReceiver rx = {0};
@@ -261,6 +288,7 @@ int main(int argc, char** argv) {
     FcPackage pkg = {0};
     assert(fc_parse(&doc, copy, sizeof copy - 1) && fc_package(&doc, &pkg));
     assert(fc_input(NULL, FcPlayPause) && strstr(sent, "playpause"));
+    guide();
     phone();
     test_store();
     transfers();

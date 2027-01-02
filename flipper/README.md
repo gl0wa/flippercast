@@ -25,6 +25,15 @@ and records the commit, tool versions, API and hashes in
 to `/ext/apps/GPIO` and `show_on_tv.fap` to `/ext/apps/Examples`.
 Only the FAPs are needed on the device. Neither build flashes hardware.
 
+## Chromecast with one launcher
+
+Use the Hybrid setting with the matching bridge firmware and a registered Cast receiver. No TV app installation or Android pairing is needed. Open **Connect to TV** and choose your TV. Stay in **TV remote**.
+
+* On Discover press OK on an app. Press Back for its details and **Pin to Flipper**. The SD stores up to 64 package digests. On the next connection the TV checks each matching bundled package before restoring it to Installed. Pins grant no hardware access.
+* Open **SD MP3 Player → Browse SD**. Hold OK on the Flipper to share MP3 titles and enable playback on this TV for this connection. Back or a 30-second timeout declines until reconnection. Only approve on a trusted LAN.
+* Move through the results or use the on-screen letters to search. OK on a title requests playback. Use + to queue. Tap Back to leave the player. Keep the launcher running during playback.
+* The scanner prioritizes the optional /ext/000-FlipperCast folder, then searches up to six levels deep. It indexes up to 128 tracks, subject to a bounded name pool and traversal budget. Use short folder names for large collections. Playback depends on the TV accepting a LAN media stream. The manual Stream MP3 picker is also available.
+
 ## Use
 
 Provision the [ESP bridge](../esp/PROTOCOL.md) first. Use USART at
@@ -32,19 +41,31 @@ Provision the [ESP bridge](../esp/PROTOCOL.md) first. Use USART at
 and common ground. Follow the specific board power and wiring guide.
 The client suspends expansion detection while running and restores it on exit.
 
-* Open **Diagnostics** and press OK. A filled dot means recent UART activity.
-  The bridge selects local or hybrid mode through explicit provisioning.
+* Start with **Connect to TV**. Press OK to check the ESP board, then
+  follow the prompts for your TV mode. The filled dot means recent serial
+  activity. **Diagnostics** shows the board, Wi-Fi and TV status. If the
+  board stops replying, check its power and GPIO connection. If Wi-Fi is
+  offline, check the board's network setup. Press OK to check again.
+* Use Up and Down to scroll, OK to select and Back to leave a screen.
+  The bar on the right shows where you are in longer lists. If no TVs appear,
+  check that both devices are on the same network and press OK to retry.
 * **Switch TV mode** restarts an idle provisioned hybrid bridge in local mode.
   Only explicit confirmation can switch it back. A local-only board needs USB
   setup for hybrid. Keep the receiver pairing panel open. Choose **Find local TVs**,
   match its address, enter the six digits and compare tickets. Discovery requires
   a receiver with DNS-SD. For the dev.2 APK or networks blocking multicast,
   provision a numeric IPv4 address and use **Pair local TV**.
-* **Pair local TV** takes the six digits displayed on Android TV. Use arrows,
-  press OK and match the six-character ticket before confirming on TV.
+* **Pair local TV** takes the six digits displayed on Android TV. Use Up
+  and Down to change a digit and Left and Right to move. Press OK once.
+  Compare the six-character ticket with the TV. Only if they match, use
+  **the TV’s own remote** to accept. Back leaves the screen without approving.
+  The launcher waits 20 seconds for a ticket and 60 seconds for confirmation.
+  On timeout, press OK to enter the current TV code again.
   **Find Cast TVs** lists up to eight hybrid targets. Select with OK.
   Replacing a running session requires separate confirmation within 5.5 seconds.
-* **TV remote** sends arrows, OK and Back. Hold Back to return to the menu.
+* Once connected, **TV remote** replaces **Connect to TV**. Arrows move
+  and OK selects. Tap Back to go back on TV. Hold Back for the Flipper menu.
+  If the connection drops, follow the prompts to reconnect.
   The remote displays the TV screen and focus index when available. For a
   pending TV request, hold OK within 15 seconds to review. Only the Flipper
   user can choose an SD file or approve a controller or Sub-GHz action.

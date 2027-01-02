@@ -80,4 +80,34 @@ with tempfile.TemporaryDirectory() as tmp:
         check(json.dumps(item).encode(), True)
         item["manifest"]["permissions"] = []
         check(json.dumps(item).encode(), False)
+
+    workshop = dict(base, manifest=dict(base["manifest"], runtime="^1.1.0", sdk="^1.1.0"),
+                    main={"type": "workshop", "activity": "led"})
+    for slug in ("resistor", "led", "bits", "uart", "relay", "cargo", "orbit", "duel",
+                 "morse", "antenna", "logic", "pixel", "display", "focus", "score", "lapse"):
+        item = dict(workshop, main={"activity": slug, "type": "workshop"})
+        data = json.dumps(item).encode()
+        check(data, True, dict(meta, manifest=item["manifest"], size=len(data),
+                               sha256=hashlib.sha256(data).hexdigest()))
+    data = json.dumps(workshop).encode()
+    check(data, True)
+    check(data.replace(b'"activity": "led"', b'"activity": "led", "activity": "bits"'), False)
+    for activity in ("", "LED", "leds", "led ", "../led", "example.js", None, 1, ["led"]):
+        check(json.dumps(dict(workshop, main={"type": "workshop", "activity": activity})).encode(), False)
+    for view in ({"type": "workshop"}, {"activity": "led"}, {"type": "workshop", "script": "led"},
+                 dict(workshop["main"], script="example.js"), dict(workshop["main"], label="LED"),
+                 dict(workshop["main"], type="action"), base["main"]):
+        check(json.dumps(dict(workshop, main=view)).encode(), False)
+    check(json.dumps(dict(workshop, schemaVersion="1.1.0")).encode(), False)
+    for changes in (
+        {"schemaVersion": "1.1.0"}, {"runtime": "^1.0.0"}, {"sdk": "^1.0.0"},
+        {"runtime": "^1.0.0", "sdk": "^1.0.0"}, {"runtime": "1.1.0"}, {"sdk": "^1.2.0"},
+        {"permissions": ["player.sd"]}, {"boards": []}, {"boards": ["any", "f7"]},
+        {"modes": ["local"]}, {"modes": ["hybrid"]}, {"modes": ["hybrid", "local"]},
+        {"modes": ["local", "hybrid", "local"]},
+    ):
+        item = dict(workshop, manifest=dict(workshop["manifest"], **changes))
+        check(json.dumps(item).encode(), False)
+    for modes in (["local"], ["hybrid"], ["hybrid", "local"]):
+        check(json.dumps(dict(base, manifest=dict(base["manifest"], modes=modes))).encode(), True)
 print("package checks passed")

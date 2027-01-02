@@ -1,4 +1,8 @@
 #include "sd.h"
+#include "bookmarks.h"
+#include "music.h"
+#include "../client/wire.h"
+#include "guide.h"
 #include "request.h"
 #include <subghz/devices/cc1101_configs.h>
 #include <furi_hal.h>
@@ -9,9 +13,12 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { MaxTvs = 8, RowWidth = 32 };
+enum { MaxTvs = 8 };
+typedef enum { Unasked, Asking, Allowed, Denied } Sharing;
 typedef enum {
     Home,
+    Guide,
+    Reconnect,
     Remote,
     Discover,
     Code,
@@ -21,6 +28,7 @@ typedef enum {
     Diagnostics,
     Survey,
     Rssi,
+    Checking,
     Upload,
     Inbox,
     Message
@@ -28,24 +36,27 @@ typedef enum {
 typedef enum {
     Control,
     Find,
-    Local,
+    Audio,
     Installed,
     Install,
-    Audio,
     Controller,
     Wireless,
     Info,
     Stop,
     SubGhz,
     SwitchMode,
+    Local,
     Receive,
     ItemCount
 } Item;
 static const char* const items[ItemCount] = {
-    "TV remote",       "Find Cast TVs", "Pair local TV",  "Installed apps",
-    "Install from SD", "Stream MP3",    "Controller hub", "Wi-Fi survey",
-    "Diagnostics",     "Stop session",  "Sub-GHz RSSI",   "Switch TV mode",
-    "Receive from phone"};
+    [Control] = "TV remote",         [Find] = "Find Cast TVs",
+    [Audio] = "Stream MP3",          [Installed] = "Installed apps",
+    [Install] = "Install from SD",   [Controller] = "Controller hub",
+    [Wireless] = "Wi-Fi survey",     [Info] = "Diagnostics",
+    [Stop] = "Stop session",         [SubGhz] = "Sub-GHz RSSI",
+    [SwitchMode] = "Switch TV mode", [Local] = "Pair local TV",
+    [Receive] = "Receive from phone"};
 
 typedef struct {
     int axes[4];
@@ -59,6 +70,7 @@ typedef struct {
     char title[RowWidth];
     char row[4][RowWidth];
     int selected;
+    unsigned position, total;
     bool online;
 } Screen;
 
@@ -70,6 +82,14 @@ typedef struct {
     ViewPort* port;
     FcSD sd;
     FcTransfer tx;
+    uint32_t session, last_status;
+    FcMusicIndex* index;
+    Sharing sharing;
+    bool prompt_visible;
+    bool reviewed;
+    uint32_t reviewed_at;
+    unsigned list_seq, list_page, track_seq;
+    uint32_t asked;
     FcInbox inbox;
     bool offer_visible;
     Page page;
@@ -79,7 +99,7 @@ typedef struct {
     char code[7], ticket[7], local_host[16];
     unsigned cursor;
     char mode[12], cast[16], ble[16], last[RowWidth];
-    bool wifi, playing, found, waiting;
+    bool wifi, playing, found, waiting, retry_code, check_pin;
     Pad pad;
     int aps, peak, channel;
     uint32_t last_rx, last_query, launched, replace, pair, signal;
@@ -114,6 +134,20 @@ static void diagram(Canvas* canvas, const Pad* pad) {
     }
 }
 
+// The SDK measures the active font. Trim only the snapshot, never a TV address
+// or other data used by the launcher. Keep UTF-8 characters intact.
+static void fit(Canvas* canvas, char* text, unsigned width) {
+    if(canvas_string_width(canvas, text) <= width) return;
+    size_t n = strlen(text);
+    do {
+        while(n && ((unsigned char)text[--n] & 0xc0) == 0x80) {
+        }
+        text[n] = 0;
+    } while(n && (n + 4 > RowWidth ||
+                  canvas_string_width(canvas, text) + canvas_string_width(canvas, "...") > width));
+    memcpy(text + n, "...", 4);
+}
+
 static void draw(Canvas* canvas, void* context) {
     App* a = context;
     furi_mutex_acquire(a->lock, FuriWaitForever);
@@ -121,6 +155,7 @@ static void draw(Canvas* canvas, void* context) {
     furi_mutex_release(a->lock);
     canvas_clear(canvas);
     canvas_set_font(canvas, FontPrimary);
+    fit(canvas, s.title, 114);
     canvas_draw_str(canvas, 2, 10, s.title);
     if(s.online)
         canvas_draw_disc(canvas, 122, 6, 3);
@@ -132,12 +167,17 @@ static void draw(Canvas* canvas, void* context) {
         diagram(canvas, &s.pad);
         return;
     }
+    if(s.total > 4) {
+        canvas_draw_line(canvas, 125, 16, 125, 61);
+        canvas_draw_box(canvas, 124, 16 + 38 * s.position / (s.total - 1), 3, 8);
+    }
     for(int i = 0; i < 4; i++) {
         int y = 15 + i * 12;
         if(s.selected == i) {
-            canvas_draw_rbox(canvas, 0, y, 128, 12, 3);
+            canvas_draw_rbox(canvas, 0, y, s.total > 4 ? 121 : 128, 12, 3);
             canvas_set_color(canvas, ColorWhite);
         }
+        fit(canvas, s.row[i], s.total > 4 ? 114 : 120);
         canvas_draw_str(canvas, 4, y + 10, s.row[i]);
         canvas_set_color(canvas, ColorBlack);
     }
@@ -155,27 +195,73 @@ static bool expired(uint32_t since, uint32_t ms) {
     return furi_get_tick() - since >= furi_ms_to_ticks(ms);
 }
 
+static TvAction connection(const App* a) {
+    return tv_action(a->events && !expired(a->last_rx, 10000), a->wifi, a->playing, a->mode);
+}
+
 #define ROW(n, ...) snprintf(s.row[n], RowWidth, __VA_ARGS__)
 
 static void redraw(App* a) {
     Screen s = {.selected = -1, .online = a->events && !expired(a->last_rx, 10000)};
+    a->prompt_visible = a->page == Remote && a->sharing == Asking;
     a->offer_visible = a->page == Inbox && a->inbox.size && !a->inbox.bytes;
     const char* title = "FlipperCast";
-    switch(a->page) {
+    switch(a->reviewed ? Checking : a->page) {
+    case Checking:
+        title = "Checking TV";
+        ROW(0, "Waiting for bridge");
+        ROW(3, "Back to cancel");
+        break;
     case Home: {
         if(a->inbox.size) title = "Phone offer";
+        s.total = ItemCount;
+        s.position = a->item;
         int start = a->item > 3 ? a->item - 3 : 0;
         s.selected = a->item - start;
         for(int i = 0; i < 4; i++) {
             const char* label = items[start + i];
-            if(start + i == Find && !strcmp(a->mode, "local")) label = "Find local TVs";
+            if(start + i == Control && connection(a) != OpenRemote) label = "Connect to TV";
+            if(start + i == Audio && a->tx.music) label = "Stop MP3";
+            if(start + i == SwitchMode && (!strcmp(a->mode, "local") || !strcmp(a->mode, "hybrid")))
+                label = !strcmp(a->mode, "local") ? "Switch to Cast" : "Switch to local TV";
+            if(start + i == Find && strcmp(a->mode, "hybrid"))
+                label = !strcmp(a->mode, "local") ? "Find local TVs" : "Find TVs";
             ROW(i, "%s", label);
         }
         break;
     }
+    case Guide:
+        title = tv_guide(connection(a), s.row);
+        break;
+    case Reconnect:
+        title = a->retry_code ? "Pairing failed" : "TV unavailable";
+        ROW(0, "%s", a->last);
+        ROW(1, "%s",
+            a->retry_code  ? "Check code on TV"
+            : a->check_pin ? "Recheck TV TLS pin"
+                           : "Check TV and Wi-Fi");
+        ROW(2, "%s", a->retry_code ? "OK to enter code" : "OK to find TVs");
+        ROW(3, "Back for menu");
+        break;
     case Discover:
-        title = a->waiting ? "Launching..." : !strcmp(a->mode, "local") ? "Local TVs" : "Cast TVs";
-        if(!a->count) ROW(0, "%s", a->found ? "No TVs found" : "Searching...");
+        if(a->waiting) {
+            title = "Connecting...";
+            ROW(0, "%s", a->tv[a->choice]);
+            ROW(1, "Watch your TV");
+            ROW(3, "Back for menu");
+            break;
+        }
+        title = !strcmp(a->mode, "local") ? "Local TVs" : "Cast TVs";
+        if(!a->count) {
+            ROW(0, "%s", a->found ? "No TVs found" : "Searching...");
+            ROW(1, "Use the same Wi-Fi");
+            if(!strcmp(a->mode, "local")) ROW(2, "Show code on TV");
+            ROW(3, "%s", a->found ? "OK retry  Back menu" : "Back for menu");
+            break;
+        }
+        title = !strcmp(a->mode, "local") ? "OK to pair" : "OK to connect";
+        s.total = a->count;
+        s.position = a->choice;
         for(int i = 0, start = a->choice > 3 ? a->choice - 3 : 0; i < 4 && start + i < a->count;
             i++) {
             ROW(i, "%s", a->tv[start + i]);
@@ -183,8 +269,16 @@ static void redraw(App* a) {
         }
         break;
     case Remote:
-        title = "TV remote";
-        ROW(0, "%s / %s", a->mode, a->playing ? "active" : a->cast);
+        if(a->prompt_visible) {
+            title = "Share SD MP3s?";
+            ROW(0, "Titles + playback");
+            ROW(1, "This TV session only");
+            ROW(2, "Hold OK to share");
+            ROW(3, "Back to deny");
+            break;
+        }
+        title = a->tx.music ? "TV remote / MP3" : "TV remote";
+        ROW(0, "%s", *a->last ? a->last : "TV connected");
         if(a->request) {
             static const char* const descriptions[] = {
                 "",           "Pair P2",      "Forget P2", "Cancel pairing", "Sub-GHz sample",
@@ -192,23 +286,29 @@ static void redraw(App* a) {
             ROW(1, "TV: %s", descriptions[a->request]);
             ROW(2, "Hold OK to review");
         } else {
-            ROW(1, "D-pad + OK + Back");
-            ROW(2, "%s", a->last);
+            ROW(1, "Arrows + OK select");
+            ROW(2, "Tap Back for TV");
         }
         ROW(3, "Hold Back for menu");
         break;
     case Code:
-        title = *a->local_host ? a->local_host : "Local TV code";
         if(*a->ticket) {
-            ROW(0, "Match ticket on TV");
-            ROW(1, "%s", a->ticket);
-            ROW(2, "Confirm on TV");
+            title = "Compare on TV";
+            ROW(0, "Ticket  %s", a->ticket);
+            ROW(1, "If it matches, use");
+            ROW(2, "TV remote to accept");
+            ROW(3, "Back for menu");
+        } else if(a->waiting) {
+            title = "Pairing...";
+            ROW(0, "Waiting for ticket");
+            ROW(1, "Keep TV code open");
+            ROW(3, "Back for menu");
         } else {
-            ROW(0, "Up/down to change");
-            for(unsigned i = 0; i < 6; i++)
-                snprintf(&s.row[1][i * 3], 4, i == a->cursor ? "[%c]" : " %c ", a->code[i]);
-            ROW(2, "Left/right to move");
-            ROW(3, "OK to pair");
+            title = "Enter TV code";
+            ROW(0, "Up/down change digit");
+            tv_digits(s.row[1], a->code, a->cursor);
+            ROW(2, "Left/right move");
+            ROW(3, "OK pair  Back menu");
         }
         break;
     case Replace:
@@ -227,13 +327,16 @@ static void redraw(App* a) {
         } else
             ROW(1, "P2 via ESP BLE");
         ROW(2, "OK pair  Left cancel");
-        ROW(3, "Right forget  Up test");
+        ROW(3, "Right forget  Up P1");
         break;
     case PadTest:
         title = "P2 / ESP BLE";
         s.diagram = a->pad.connected && s.online;
         s.pad = a->pad;
-        if(!s.diagram) ROW(1, "P2 disconnected");
+        if(!s.diagram) {
+            ROW(1, "P2 disconnected");
+            ROW(3, "Back to pair");
+        }
         break;
     case Rssi:
         title = "433.92 MHz RX";
@@ -260,12 +363,16 @@ static void redraw(App* a) {
         title = "Diagnostics";
         ROW(0, "UART %s  drop %lu", s.online ? "live" : "idle",
             (unsigned long)fc_dropped(a->client));
-        ROW(1, "%s / Wi-Fi %s", a->mode, a->wifi ? "on" : "off");
+        ROW(1, "%s / Wi-Fi %s", !strcmp(a->mode, "hybrid") ? "Cast" : a->mode,
+            a->wifi ? "on" : "off");
         ROW(2, "TV %.10s BLE %.8s", a->cast, a->ble);
-        ROW(3, "%lu KB free / OK poll", (unsigned long)memmgr_get_free_heap() / 1024);
+        if(a->check_pin)
+            ROW(3, "Recheck TV TLS pin");
+        else
+            ROW(3, "%u KB free / OK poll", (unsigned)(memmgr_get_free_heap() / 1024));
         break;
     case Inbox:
-        title = "Receive from phone";
+        title = "From phone";
         if(a->inbox.bytes) {
             ROW(0, "Downloading to RAM");
             ROW(1, "%lu / %lu bytes", (unsigned long)a->inbox.offset, (unsigned long)a->inbox.size);
@@ -286,18 +393,14 @@ static void redraw(App* a) {
         }
         break;
     case Upload:
-        title = a->tx.music ? "MP3 to TV" : "Sending app";
+        title = "Sending app";
         if(a->tx.size < 1024)
             ROW(0, "%lu / %lu bytes", (unsigned long)a->tx.sent, (unsigned long)a->tx.size);
         else
             ROW(0, "%lu / %lu KB", (unsigned long)a->tx.sent / 1024,
                 (unsigned long)a->tx.size / 1024);
-        ROW(1, a->tx.seekable ? "%lu%% file position" : "%lu%% sent",
-            (unsigned long)(((uint64_t)a->tx.sent * 100) / a->tx.size));
-        ROW(2, "%s",
-            a->tx.ending  ? "Finishing..."
-            : a->tx.music ? "OK play / pause"
-                          : "Waiting for ACK");
+        ROW(1, "%lu%% sent", (unsigned long)(((uint64_t)a->tx.sent * 100) / a->tx.size));
+        ROW(2, "%s", a->tx.ending ? "Finishing..." : "Waiting for ACK");
         ROW(3, "Back to abort");
         break;
     case Message:
@@ -315,7 +418,13 @@ static void redraw(App* a) {
 
 static void message(App* a, const char* text) {
     snprintf(a->last, sizeof a->last, "%s", text);
-    a->page = Message;
+    if(a->page == Code) {
+        memset(a->code, 0, sizeof a->code);
+        memset(a->ticket, 0, sizeof a->ticket);
+    }
+    a->waiting = false;
+    a->retry_code = a->page == Code;
+    a->page = a->retry_code || a->page == Discover || a->page == Replace ? Reconnect : Message;
 }
 
 static void inbox_finish(App* a, FcSdResult result, const char* text) {
@@ -355,11 +464,51 @@ static void inbox_data(App* a, const FcJson* d) {
     }
 }
 
-static void finish(App* a, bool success, const char* text) {
-    if(!success) fc_command(a->client, FcAbort);
+static bool music_status(App* a, unsigned seq, const char* status) {
+    char frame[FC_FRAME];
+    snprintf(frame, sizeof frame, "{\"v\":1,\"type\":\"music\",\"seq\":%u,\"status\":\"%s\"}", seq,
+             status);
+    return fc_reply(a->client, frame);
+}
+
+static void stop_transfer(App* a, bool abort) {
+    if(!a->tx.size) return;
+    if(abort) fc_command(a->client, FcAbort);
     storage_file_close(a->sd.file);
-    message(a, text);
-    if(success) a->page = Remote;
+    a->tx = (FcTransfer){0};
+    a->track_seq = 0;
+}
+
+static void finish(App* a, bool success, const char* text) {
+    bool music = a->tx.music;
+    unsigned seq = a->track_seq;
+    stop_transfer(a, !success);
+    if(music) {
+        if(seq) music_status(a, seq, success ? "closed" : "error");
+        if(a->page == Remote) snprintf(a->last, sizeof a->last, "%s", text);
+    } else {
+        message(a, text);
+        if(success) a->page = Remote;
+    }
+}
+
+static void end_session(App* a) {
+    stop_transfer(a, true);
+    if(a->reviewed) {
+        storage_file_close(a->sd.file);
+        a->reviewed = false;
+        message(a, "TV session changed");
+    }
+    if(a->page == Upload) message(a, "TV disconnected");
+    if(a->index) fc_music_free(a->index);
+    a->index = NULL;
+    a->sharing = Unasked;
+    a->prompt_visible = false;
+    a->request = None;
+    a->session = 0;
+    a->playing = false;
+    free(a->inbox.bytes);
+    a->inbox = (FcInbox){0};
 }
 
 static bool seek_bytes(void* file, uint32_t offset) {
@@ -399,9 +548,107 @@ static void survey(App* a, const FcJson* d, const FcNode* channels) {
 #define TYPE(t) (!strcmp(type, t))
 #define COPY(dest, src) snprintf(dest, sizeof(dest), "%s", src)
 
+static void list_music(App* a, unsigned page, unsigned seq) {
+    char frame[FC_FRAME];
+    if(!a->index) a->index = fc_music_alloc(a->sd.storage);
+    if(!a->index || !fc_music_page(a->index, page, seq, frame, 512) || !fc_reply(a->client, frame))
+        music_status(a, seq, "error");
+}
+
+static void answer_share(App* a, bool approve) {
+    a->sharing = approve ? Allowed : Denied;
+    a->prompt_visible = false;
+    if(approve)
+        list_music(a, a->list_page, a->list_seq);
+    else
+        music_status(a, a->list_seq, "denied");
+}
+
+static void start_music(App* a, unsigned seq, uint32_t size) {
+    if((seq && !music_status(a, seq, "playing")) || !fc_command(a->client, FcTracks) ||
+       !fc_start_audio(&a->tx, a->client, furi_get_tick(), size)) {
+        storage_file_close(a->sd.file);
+        if(seq)
+            music_status(a, seq, "error");
+        else
+            message(a, "Cannot start MP3");
+        return;
+    }
+    a->track_seq = seq;
+    if(!seq) a->page = Remote;
+    if(a->page == Remote) COPY(a->last, "Playing MP3");
+}
+
+static void music_request(App* a, const FcJson* d) {
+    const FcNode* root = d->nodes + 1;
+    unsigned seq = number(VALUE("seq"), 1, UINT16_MAX, 0);
+    if(!seq) return;
+    const char* command = TEXT("command");
+    bool list = !strcmp(command, "list"), play = !strcmp(command, "play");
+    int page = number(VALUE("page"), 0, UINT16_MAX, -1);
+    unsigned id = number(VALUE("id"), 1, UINT16_MAX, 0);
+    const char* status;
+    if(!a->session || strcmp(a->mode, "hybrid")) {
+        status = "unsupported";
+    } else if(!strcmp(command, "close") && d->used == 12) {
+        if(a->tx.music) stop_transfer(a, true);
+        status = "closed";
+    } else if(d->used != 14 || !(list ? page >= 0 : play && id)) {
+        status = "error";
+    } else if(a->reviewed || a->inbox.bytes || (a->tx.size && !a->tx.music)) {
+        status = "busy";
+    } else if(a->sharing == Denied || (play && a->sharing != Allowed)) {
+        status = "denied";
+    } else if(a->sharing != Allowed) {
+        if(a->page != Remote || a->request) {
+            status = "busy";
+        } else {
+            if(a->sharing != Asking) {
+                a->asked = furi_get_tick();
+                a->sharing = Asking;
+            }
+            a->list_seq = seq;
+            a->list_page = page;
+            status = "waiting";
+        }
+    } else if(list) {
+        list_music(a, page, seq);
+        return;
+    } else {
+        if(a->tx.music) stop_transfer(a, true);
+        uint32_t size;
+        if(a->index && fc_music_open(a->index, id, a->sd.file, &size)) {
+            start_music(a, seq, size);
+            return;
+        }
+        status = "missing";
+    }
+    music_status(a, seq, status);
+}
+
+// A native file picker may occupy the event loop for minutes. Wait for a
+// matching live bridge status before transmitting anything the user selected.
+static void send_reviewed(App* a) {
+    a->reviewed = false;
+    if(a->sd.music) {
+        start_music(a, 0, a->sd.size);
+    } else if(fc_start(&a->tx, a->client, furi_get_tick(), a->sd.size, a->sd.package.sha)) {
+        a->page = Upload;
+    } else {
+        storage_file_close(a->sd.file);
+        message(a, "Cannot start");
+    }
+}
+
+static void check_session(App* a) {
+    if(a->reviewed ? expired(a->reviewed_at, 4000) : a->playing && expired(a->last_status, 10000))
+        end_session(a);
+}
+
 static void event(App* a, const FcJson* d) {
     const FcNode* root = d->nodes + 1;
     const char* type = TEXT("type");
+    check_session(a);
     a->events++;
     a->last_rx = furi_get_tick();
     if(TYPE("sd_offer")) {
@@ -419,40 +666,43 @@ static void event(App* a, const FcJson* d) {
         return;
     }
     if(TYPE("restarting")) {
-        if(a->page == Upload) finish(a, false, "Bridge restarting");
-        else message(a, "Bridge restarting");
+        end_session(a);
+        message(a, "Bridge restarting");
         return;
     }
     if(TYPE("status")) {
         a->wifi = VALUE("wifi")->kind == 't';
-        a->playing = VALUE("playing")->kind == 't';
+        bool playing = a->wifi && VALUE("playing")->kind == 't';
+        unsigned session = number(VALUE("session"), 1, INT32_MAX, 0);
+        if(!playing || a->session != session || strcmp(a->mode, TEXT("mode"))) end_session(a);
+        a->last_status = a->last_rx;
+        a->playing = playing;
+        a->session = playing ? session : 0;
+        if(playing || strcmp(TEXT("mode"), "hybrid")) a->check_pin = false;
+        if(a->reviewed) send_reviewed(a);
         COPY(a->cast, TEXT("cast"));
         COPY(a->ble, TEXT("ble"));
         if(*TEXT("mode")) COPY(a->mode, TEXT("mode"));
-        if(!a->playing || strcmp(a->mode, "local")) {
-            if(a->inbox.bytes)
-                inbox_finish(a, FcFailedResult, "TV disconnected");
-            else
-                a->inbox = (FcInbox){0};
-        }
         if(!a->wifi) {
             a->count = 0;
             a->choice = 0;
-        }
-        if(!a->playing) {
-            a->request = None;
-            if(a->page == Upload && a->tx.seekable) finish(a, false, "TV disconnected");
         }
         if(a->playing && ((a->page == Code && *a->ticket) || (a->page == Discover && a->waiting))) {
             a->page = Remote;
             a->waiting = false;
             memset(a->ticket, 0, sizeof a->ticket);
-            COPY(a->last, "Session active");
+            COPY(a->last, "TV connected");
         }
     } else if(TYPE("state") && a->page == Remote) {
         int focus = number(VALUE("focus"), 0, 9999, -1);
         if(focus >= 0) snprintf(a->last, sizeof a->last, "%.13s #%d", TEXT("screen"), focus + 1);
-    } else if(TYPE("request") && a->page == Remote && a->playing) {
+    } else if(TYPE("request") && a->playing && !strcmp(TEXT("action"), "library")) {
+        char frame[FC_FRAME];
+        if(a->session && !strcmp(a->mode, "hybrid") && fc_bookmarks(a->sd.storage, d, frame))
+            fc_reply(a->client, frame);
+    } else if(TYPE("request") && a->playing && !strcmp(TEXT("action"), "music")) {
+        music_request(a, d);
+    } else if(TYPE("request") && a->page == Remote && a->playing && a->sharing != Asking) {
         FcRequest r = fc_request(d);
         if(r && !a->request) {
             a->request = r;
@@ -466,7 +716,9 @@ static void event(App* a, const FcJson* d) {
         }
     } else if(TYPE("discovered"))
         a->found = true;
-    else if(TYPE("pending") && a->page == Code && strlen(TEXT("ticket")) == 6) {
+    else if(TYPE("pending") && a->page == Code && a->waiting && !*a->ticket &&
+            strlen(TEXT("ticket")) == 6) {
+        a->launched = furi_get_tick();
         COPY(a->ticket, TEXT("ticket"));
         memset(a->code, 0, sizeof a->code);
     } else if(TYPE("signal") && !strcmp(TEXT("band"), "wifi"))
@@ -484,18 +736,24 @@ static void event(App* a, const FcJson* d) {
         }
     } else if(TYPE("error")) {
         const char* code = *TEXT("code") ? TEXT("code") : "Bridge error";
+        if(!strcmp(code, "connect")) a->check_pin = true;
+        if(!strcmp(code, "disconnected") || !strcmp(code, "not_connected") ||
+           !strcmp(code, "offline"))
+            end_session(a);
         if(a->inbox.bytes)
             inbox_finish(a, FcFailedResult, code);
-        else if(a->page == Upload)
+        else if(a->tx.size)
             finish(a, false, code);
         else if(a->page == Discover && a->waiting && !strcmp(code, "replace")) {
             a->page = Replace;
             a->replace = furi_get_tick();
         } else
-            message(a, !strcmp(code, "no_ble") ? "No BLE on this board" : code);
+            message(a, !strcmp(code, "no_ble")    ? "No BLE on this board"
+                       : !strcmp(code, "connect") ? "Cast connect failed"
+                                                  : code);
         a->waiting = false;
         a->paired_window = false;
-    } else if(a->page == Upload) {
+    } else if(a->tx.size) {
         if(TYPE("audio_get")) {
             if(!fc_audio_get(&a->tx, a->client, furi_get_tick(), d, seek_bytes, read_bytes,
                              a->sd.file))
@@ -517,47 +775,73 @@ static void event(App* a, const FcJson* d) {
 }
 
 static void browse(App* a, FcBrowse action) {
+    if(a->tx.music) stop_transfer(a, true);
     if(!fc_browse(&a->sd, action)) return;
-    if(a->sd.music) fc_command(a->client, FcTracks);
-    bool started = a->sd.music ?
-                       fc_start_audio(&a->tx, a->client, furi_get_tick(), a->sd.size) :
-                       fc_start(&a->tx, a->client, furi_get_tick(), a->sd.size, a->sd.package.sha);
-    if(started)
-        a->page = Upload;
-    else
-        finish(a, false, "Cannot start");
+    if(!a->playing || !fc_command(a->client, FcStatus)) {
+        storage_file_close(a->sd.file);
+        message(a, "Connect to TV first");
+        return;
+    }
+    a->reviewed = true;
+    a->reviewed_at = a->last_query = furi_get_tick();
+}
+
+static void discover(App* a) {
+    a->page = Discover;
+    a->choice = a->count = 0;
+    a->found = false;
+    a->launched = furi_get_tick();
+    a->waiting = false;
+    fc_command(a->client, FcDiscover);
+}
+
+static void enter_code(App* a, const char* host) {
+    if(strlen(host) >= sizeof a->local_host) {
+        message(a, "Invalid TV address");
+        return;
+    }
+    if(host != a->local_host) strcpy(a->local_host, host);
+    a->cursor = 0;
+    a->page = Code;
+    a->waiting = false;
+    COPY(a->code, "000000");
+    memset(a->ticket, 0, sizeof a->ticket);
 }
 
 static void select_item(App* a) {
     switch(a->item) {
     case Control:
-        a->page = Remote;
+        a->page = connection(a) == OpenRemote ? Remote : Guide;
         COPY(a->last, "");
         break;
     case Find:
-        a->page = Discover;
-        a->choice = a->count = 0;
-        a->found = false;
-        a->launched = furi_get_tick();
-        a->waiting = false;
-        fc_command(a->client, FcDiscover);
+        if(connection(a) == CheckBoard || connection(a) == CheckWifi)
+            a->page = Guide;
+        else
+            discover(a);
         break;
     case SwitchMode: {
         bool local = !strcmp(a->mode, "hybrid");
         if(!a->wifi || a->playing || (!local && strcmp(a->mode, "local"))) {
-            message(a, "Need idle Wi-Fi");
-        } else if(fc_confirm(a->sd.dialogs, local ? "Use local TV?" : "Use hybrid Cast?",
-                             local ? "LAN only. Restart" : "Google + Pages. Reboot", "Switch")) {
+            if(a->playing)
+                message(a, "Stop session first");
+            else
+                a->page = Guide;
+        } else if(fc_confirm(a->sd.dialogs, local ? "Use local TV?" : "Use Cast?",
+                             local ? "TV app required.\nRestart bridge?"
+                                   : "No TV app needed.\nRestart bridge?",
+                             "Switch")) {
             fc_change_mode(a->client, local);
         }
         break;
     }
     case Local:
-        a->local_host[0] = 0;
-        a->cursor = 0;
-        a->page = Code;
-        COPY(a->code, "000000");
-        memset(a->ticket, 0, sizeof a->ticket);
+        if(connection(a) == CheckBoard || connection(a) == CheckWifi)
+            a->page = Guide;
+        else if(strcmp(a->mode, "local"))
+            message(a, "Use Switch to local TV");
+        else
+            enter_code(a, "");
         break;
     case Installed:
         browse(a, FcInstalled);
@@ -566,7 +850,12 @@ static void select_item(App* a) {
         browse(a, FcInstall);
         break;
     case Audio:
-        browse(a, FcMusic);
+        if(a->tx.music)
+            stop_transfer(a, true);
+        else if(connection(a) == OpenRemote)
+            browse(a, FcMusic);
+        else
+            a->page = Guide;
         break;
     case Controller:
         a->page = Hub;
@@ -587,8 +876,10 @@ static void select_item(App* a) {
         fc_command(a->client, FcStatus);
         break;
     case Stop:
-        if(fc_confirm(a->sd.dialogs, "Stop TV?", "End owned session", "Stop"))
+        if(fc_confirm(a->sd.dialogs, "Stop session?", "Disconnect from TV?", "Stop")) {
+            end_session(a);
             fc_command(a->client, FcStop);
+        }
         break;
     }
 }
@@ -597,6 +888,7 @@ static void launch(App* a, bool confirm) {
     a->waiting = true;
     a->launched = furi_get_tick();
     a->page = Discover;
+    a->check_pin = false;
     fc_launch(a->client, a->choice, confirm);
 }
 
@@ -652,6 +944,29 @@ static void pad_action(App* a, FcRequest action, bool from_tv) {
 
 static bool keypress(App* a, InputEvent e) {
     InputKey k = e.key;
+    check_session(a);
+    if(a->reviewed) {
+        if(k == InputKeyBack) {
+            a->reviewed = false;
+            storage_file_close(a->sd.file);
+        }
+        return true;
+    }
+    if(a->page == Remote && connection(a) != OpenRemote) {
+        a->request = None;
+        a->page = Guide;
+        return true;
+    }
+    if(a->page == Remote && a->sharing == Asking) {
+        if(k == InputKeyBack) {
+            answer_share(a, false);
+            if(e.type == InputTypeShort) return true;
+        } else if(k == InputKeyOk) {
+            if(e.type == InputTypeLong && a->prompt_visible && !expired(a->asked, 30000))
+                answer_share(a, true);
+            return true;
+        }
+    }
     if(k == InputKeyOk && e.type == InputTypeLong) {
         if(a->page == Remote && a->playing && a->request && !expired(a->requested, 15000)) {
             FcRequest r = a->request;
@@ -672,10 +987,6 @@ static bool keypress(App* a, InputEvent e) {
             [InputKeyUp] = FcUp,       [InputKeyDown] = FcDown, [InputKeyLeft] = FcLeft,
             [InputKeyRight] = FcRight, [InputKeyOk] = FcOk,     [InputKeyBack] = FcBack};
         if((unsigned)k < COUNT_OF(keys)) fc_input(a->client, keys[k]);
-        return true;
-    }
-    if(a->page == Upload && a->tx.music && k == InputKeyOk) {
-        fc_input(a->client, FcPlayPause);
         return true;
     }
     if(k == InputKeyBack) {
@@ -712,18 +1023,38 @@ static bool keypress(App* a, InputEvent e) {
         if(k == InputKeyUp) a->item = (a->item + ItemCount - 1) % ItemCount;
         if(k == InputKeyOk) select_item(a);
         break;
+    case Guide:
+        if(k == InputKeyOk) {
+            TvAction action = connection(a);
+            if(action == OpenRemote) {
+                a->page = Remote;
+                COPY(a->last, "");
+            } else if(action == CheckBoard || action == CheckWifi) {
+                fc_command(a->client, FcStatus);
+                a->last_query = furi_get_tick();
+            } else {
+                discover(a);
+            }
+        }
+        break;
+    case Reconnect:
+        if(k == InputKeyOk) {
+            if(connection(a) == OpenRemote)
+                a->page = Guide;
+            else if(a->retry_code && connection(a) == FindLocal)
+                enter_code(a, a->local_host);
+            else
+                discover(a);
+        }
+        break;
     case Discover:
+        if(!a->count && a->found && !a->waiting && k == InputKeyOk) discover(a);
         if(!a->count || a->waiting) break;
         if(k == InputKeyDown) a->choice = (a->choice + 1) % a->count;
         if(k == InputKeyUp) a->choice = (a->choice + a->count - 1) % a->count;
         if(k == InputKeyOk) {
             if(!strcmp(a->mode, "local")) {
-                if(strlen(a->tv[a->choice]) >= sizeof a->local_host) break;
-                strcpy(a->local_host, a->tv[a->choice]);
-                a->cursor = 0;
-                a->page = Code;
-                COPY(a->code, "000000");
-                memset(a->ticket, 0, sizeof a->ticket);
+                enter_code(a, a->tv[a->choice]);
             } else {
                 launch(a, false);
             }
@@ -733,14 +1064,20 @@ static bool keypress(App* a, InputEvent e) {
         if(k == InputKeyOk && !expired(a->replace, 5500)) launch(a, true);
         break;
     case Code:
-        if(*a->ticket) break;
+        if(a->waiting) break;
         if(k == InputKeyRight) a->cursor = (a->cursor + 1) % 6;
         if(k == InputKeyLeft) a->cursor = (a->cursor + 5) % 6;
         if(k == InputKeyUp || k == InputKeyDown)
             a->code[a->cursor] = '0' + (a->code[a->cursor] - '0' + (k == InputKeyUp ? 1 : 9)) % 10;
-        if(k == InputKeyOk &&
-           !fc_local_at(a->client, a->code, *a->local_host ? a->local_host : NULL))
-            message(a, "Invalid pairing data");
+        if(k == InputKeyOk) {
+            if(fc_local_at(a->client, a->code, *a->local_host ? a->local_host : NULL)) {
+                a->waiting = true;
+                a->launched = furi_get_tick();
+                memset(a->code, 0, sizeof a->code);
+            } else {
+                message(a, "Invalid pairing data");
+            }
+        }
         break;
     case Rssi:
         if(k == InputKeyOk) sample(a);
@@ -782,27 +1119,34 @@ static void tick(App* a) {
         else
             a->inbox = (FcInbox){0};
     }
-    if(a->inbox.bytes) {
-        if(expired(a->inbox.requested, 10000))
-            inbox_finish(a, FcFailedResult, "Download timed out");
-        return;
-    }
+    if(a->inbox.bytes && expired(a->inbox.requested, 10000))
+        inbox_finish(a, FcFailedResult, "Download timed out");
     if(a->request && (a->page != Remote || expired(a->requested, 15000))) a->request = None;
     if(a->paired_window && expired(a->pair, 30000)) a->paired_window = false;
-    if(a->page == Upload) {
-        if(expired(a->tx.since, a->tx.music ? 65000 : 12000))
-            finish(a, false, "Transfer timed out");
-        return;
-    }
+    check_session(a);
+    if(a->sharing == Asking && (a->page != Remote || expired(a->asked, 30000)))
+        answer_share(a, false);
+    if(a->tx.size && expired(a->tx.since, a->tx.music ? 65000 : 12000))
+        finish(a, false, "Transfer timed out");
     if(a->events && expired(a->last_rx, 10000)) {
-        a->inbox = (FcInbox){0};
         a->pad.connected = false;
-        a->playing = false;
         a->wifi = false;
-        a->request = None;
         COPY(a->cast, "offline");
         COPY(a->ble, "unknown");
     }
+    TvAction action = connection(a);
+    if((a->page == Remote && action != OpenRemote) ||
+       (a->page == Reconnect && action == OpenRemote) ||
+       ((a->page == Code || a->page == Discover || a->page == Replace || a->page == Reconnect) &&
+        (action == CheckBoard || action == CheckWifi))) {
+        a->waiting = false;
+        a->request = None;
+        memset(a->code, 0, sizeof a->code);
+        memset(a->ticket, 0, sizeof a->ticket);
+        a->page = Guide;
+    }
+    if(a->page == Code && a->waiting && expired(a->launched, *a->ticket ? 60000 : 20000))
+        message(a, "Pairing timed out");
     if(a->page == Replace && expired(a->replace, 5500)) message(a, "Launch expired");
     if(a->page == Discover && !a->found && !a->waiting && expired(a->launched, 15000))
         message(a, "No discovery reply");
@@ -850,8 +1194,8 @@ int32_t flippercast_app(void* arg) {
             event(a, d);
         InputEvent key;
         bool pressed =
-            furi_message_queue_get(
-                a->keys, &key, furi_ms_to_ticks((a->page == Upload || a->inbox.bytes) ? 3 : 25)) ==
+            furi_message_queue_get(a->keys, &key,
+                                   furi_ms_to_ticks((a->tx.size || a->inbox.bytes) ? 3 : 25)) ==
             FuriStatusOk;
         if(pressed && !keypress(a, key)) break;
         tick(a);
@@ -866,6 +1210,7 @@ int32_t flippercast_app(void* arg) {
     furi_record_close(RECORD_GUI);
     furi_mutex_free(a->lock);
     furi_message_queue_free(a->keys);
+    end_session(a);
     storage_file_free(a->sd.file);
     furi_record_close(RECORD_STORAGE);
     if(a->paired_window) fc_command(a->client, FcCancel);

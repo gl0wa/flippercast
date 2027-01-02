@@ -149,3 +149,11 @@ bool fc_sd_result(FcClient* c, const char* hash, FcSdResult result) {
     FRAME("{\"v\":1,\"type\":\"sd_result\",\"sha256\":\"%s\",\"status\":\"%s\"}\n", hash,
           names[result]);
 }
+
+bool fc_reply(FcClient* client, char frame[FC_FRAME]) {
+    size_t n = strlen(frame);
+    if(!n || n > 500 || strchr(frame, '\r') || strchr(frame, '\n')) return false;
+    frame[n++] = '\n';
+    frame[n] = 0;
+    return fc_write(client, frame, n);
+}

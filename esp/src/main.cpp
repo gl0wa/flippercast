@@ -2,6 +2,7 @@
 #include <Preferences.h>
 #include <esp_wifi.h>
 #include "Transfer.h"
+#include "Catalog.h"
 #include "SdRelay.h"
 #ifdef ATOMCAST_BLE
 #include "BlePad.h"
@@ -20,7 +21,9 @@ Settings settings{};
 bool configured = false;
 static Lines usbLines, uartLines;
 static Preferences store;
-static Transfer transfer(output, send);
+static void flipperOnly(const char *line);
+static Transfer transfer(flipperOnly, send);
+static uint32_t session;
 static SdRelay sd;
 static bool scanning, sendCapabilities;
 static uint32_t lastRemoteScan;
@@ -77,7 +80,11 @@ void event(const JsonDocument &doc, bool forward) {
   char line[limit + 1];
   if (doc.overflowed() || measureJson(doc) > limit) return;
   serializeJson(doc, line);
-  output(line);
+  // Only bridge-generated diagnostics may reach the USB console. TV
+  // feedback, discovery labels, pairing tickets and transfer events stay private.
+  if (doc["type"] == "status" || doc["type"] == "error" || doc["type"] == "discovered")
+    output(line);
+  else flipperOnly(line);
   if (forward && playing() && !send(line)) error("send");
 }
 
@@ -98,8 +105,16 @@ static const char *ble() {
 #endif
 }
 
-void status() {
-  StaticJsonDocument<512> doc;
+static void publishStatus(bool notifyTV) {
+  uint32_t next = connectedSession();
+  if (next != session) {
+    if (session) {
+      transfer.poll(false);
+      sd.clear();
+    }
+    session = next;
+  }
+  StaticJsonDocument<JSON_OBJECT_SIZE(15)> doc;
   doc["v"] = 1;
   doc["type"] = "status";
   doc["bridge"] = "flippercast";
@@ -107,7 +122,8 @@ void status() {
   doc["configured"] = configured;
   doc["mode"] = !configured ? "setup" : settings.local() ? "local" : "hybrid";
   doc["cast"] = lastTV = tvState();
-  doc["playing"] = playing();
+  doc["playing"] = session != 0;
+  doc["session"] = session;
   doc["ble"] = lastBLE = ble();
   doc["heap"] = ESP.getFreeHeap();
   doc["minHeap"] = ESP.getMinFreeHeap();
@@ -115,21 +131,36 @@ void status() {
   doc["psram"] = ESP.getPsramSize();
   doc["stack"] = uxTaskGetStackHighWaterMark(nullptr);
   event(doc);
-  if (playing()) {
+  if (notifyTV && session) {
     char message[96];
     snprintf(message, sizeof message, R"({"v":1,"type":"status","ble":"%s"})", lastBLE);
     send(message);
   }
 }
 
+void status() { publishStatus(true); }
+
 void feedback(const uint8_t *bytes, size_t length) {
-  if (length > limit) return;
+  if (length > limit || !playing()) return;
+  // A launch or reconnect and its first request can arrive in one Cast
+  // poll. Announce the consent boundary before forwarding that request.
+  if (connectedSession() != session) publishStatus(false);
   char line[limit + 1];
   memcpy(line, bytes, length);
   line[length] = 0;
   StaticJsonDocument<640> doc;
   if (memchr(line, 0, length) || !parse(doc, line)) return;
   auto type = doc["type"];
+  if (type == "request") {
+    if (!text(doc["action"], 1, 24)) return;
+    if (doc["action"] == "music" || doc["action"] == "library") {
+      char out[catalog::maxBytes + 1];
+      if (settings.local() || !catalog::request(doc.as<JsonObjectConst>()) ||
+          !catalog::encode(doc, bytes, length, out)) return;
+      if (doc["action"] == "music" && doc["command"] != "list") transfer.stopAudio();
+      return flipperOnly(out);
+    }
+  }
   if (type == "sd_offer" && settings.local() && playing()) {
     if (!sd.offer(doc.as<JsonObjectConst>(), millis())) return error("sd_transfer");
     char offer[160];
@@ -193,10 +224,23 @@ static void saveAndRestart(const Settings &next) {
 
 static void handle(char *line, bool usb) {
   StaticJsonDocument<768> doc;
-  if (!parse(doc, line)) return error("frame");
+  if (!line) return error("frame");
+  size_t length = strlen(line);
+  if (length > limit) return error("frame");
+  char decoded[limit + 1];
+  memcpy(decoded, line, length + 1);
+  if (!parse(doc, decoded)) return error("frame");
   auto obj = doc.as<JsonObjectConst>();
   auto type = obj["type"];
   if (type == "status") return status();
+  if (type == "music" || type == "library") {
+    char out[catalog::maxBytes + 1];
+    if (usb || settings.local() || !session || session != connectedSession() ||
+        !catalog::reply(obj) ||
+        !catalog::encode(doc, reinterpret_cast<const uint8_t *>(line), length, out)) return;
+    if (!send(out)) error("send");
+    return;
+  }
   if (type == "provision" && usb) {
     Settings next{};
     if (!next.read(obj)) return error("settings");
@@ -235,7 +279,7 @@ static void handle(char *line, bool usb) {
         obj["frequency"] > 928000000) return error("sample");
     char msg[140];
     snprintf(msg, sizeof msg, R"({"v":1,"type":"signal","band":"subghz","frequency":%u,"rssi":%d,"ms":%lu})",
-             obj["frequency"].as<unsigned>(), obj["rssi"].as<int>(), millis());
+             obj["frequency"].as<unsigned>(), obj["rssi"].as<int>(), static_cast<unsigned long>(millis()));
     if (!send(msg)) error("send");
   } else if (type == "tracks") {
     if (!send(R"({"v":1,"type":"tracks","tracks":[{"id":"selected","title":"Selected MP3"}]})"))
@@ -283,12 +327,15 @@ void run() {
   }
   active = playing();
   if (!active) sd.clear();
+  // Revoke the previous stream before polling the HTTP socket, even when
+  // Cast switched transports without an intervening disconnected poll.
+  if (session != connectedSession() || lastNetwork != WiFi.isConnected() ||
+      strcmp(lastTV, tvState()) || strcmp(lastBLE, ble())) status();
   transfer.poll(playing());
   pollScan();
 #ifdef ATOMCAST_BLE
   pollPad();
 #endif
-  if (lastNetwork != WiFi.isConnected() || strcmp(lastTV, tvState()) || strcmp(lastBLE, ble())) status();
   for (int i = 0; i < 512 && uart.available(); ++i)
     uartLines.push(uart.read(), [](char *line) { handle(line, false); });
   for (int i = 0; i < 512 && Serial.available(); ++i)
