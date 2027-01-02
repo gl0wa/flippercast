@@ -1,4 +1,7 @@
 #include "inbox.h"
+#include <core/memmgr_heap.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Exactly four scalar fields, including the version and message type.
@@ -83,4 +86,39 @@ bool fc_verify_offer(const FcInbox* inbox, FcPackage* pkg, char* scratch, size_t
     scratch[inbox->size] = 0;
     FcJson doc;
     return fc_parse(&doc, scratch, inbox->size) && fc_package(&doc, pkg) && pkg->local;
+}
+
+// Rebind the review to the original bytes after the confirmation dialogs.
+// Only the parser's freshly derived filename can become a filesystem path.
+static bool reviewed(const FcInbox* inbox, const FcPackage* pkg, FcPackage* parsed) {
+    size_t size = inbox->size;
+    if(!inbox->bytes || !size || size > FC_PACKAGE_MAX || inbox->offset != size ||
+       inbox->sha[64] || strspn(inbox->sha, "0123456789abcdef") != 64 || !pkg->local ||
+       memcmp(pkg->sha, inbox->sha, sizeof pkg->sha) ||
+       size + 512 > memmgr_heap_get_max_free_block() || size + 6000 > memmgr_get_free_heap())
+        return false;
+    char* scratch = malloc(size + 1);
+    if(!scratch) return false;
+    bool valid = fc_verify_offer(inbox, parsed, scratch, size + 1);
+    free(scratch);
+    return valid && !strncmp(parsed->id, pkg->id, sizeof pkg->id) &&
+           !strncmp(parsed->version, pkg->version, sizeof pkg->version) &&
+           !strncmp(parsed->name, pkg->name, sizeof pkg->name) &&
+           !strncmp(parsed->source, pkg->source, sizeof pkg->source) &&
+           !strncmp(parsed->permissions, pkg->permissions, sizeof pkg->permissions) &&
+           !strncmp(parsed->filename, pkg->filename, sizeof pkg->filename) &&
+           parsed->hybrid == pkg->hybrid;
+}
+
+FcSdResult fc_publish_offer(Storage* storage, const FcInbox* inbox, const FcPackage* pkg,
+                            bool approved, bool current) {
+    if(!approved) return FcRejectedResult;
+    FcPackage parsed;
+    if(!current || !storage || !inbox || !pkg || !reviewed(inbox, pkg, &parsed) ||
+       !fc_library(storage))
+        return FcFailedResult;
+    char dest[sizeof FC_LIBRARY + FC_FILE_NAME];
+    snprintf(dest, sizeof dest, FC_LIBRARY "/%s", parsed.filename);
+    return fc_store_bytes(storage, inbox->bytes, dest, inbox->size, parsed.sha) ? FcInstalledResult
+                                                                                : FcFailedResult;
 }

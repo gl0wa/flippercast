@@ -1,5 +1,4 @@
 #include "Protocol.h"
-#include "LocalDiscovery.h"
 #include "Media.h"
 #include <cassert>
 #include <string>
@@ -22,51 +21,32 @@ int main() {
   assert(valid == 3 && invalid == 6);
   assert(fc::key("ok") && !fc::key("OK") && !fc::key("reset"));
 
+  for (auto status : {"Pin failed", "No cert", "Pin required"})
+    assert(!strcmp(fc::castOpenError(status), "certificate"));
+  for (auto status : {"TLS failed", "Disconnected", "Pin failed later", "no cert", ""})
+    assert(!strcmp(fc::castOpenError(status), "connect"));
+
   fc::Settings settings{};
   StaticJsonDocument<1024> doc;
   auto provision = [&](const char *json) {
     assert(!deserializeJson(doc, json));
     return settings.read(doc.as<JsonObjectConst>());
   };
-  assert(provision(R"({"ssid":"demo","password":"example!","mode":"local","host":"192.168.10.2"})"));
-  assert(settings.local());
-  assert(!provision(R"({"ssid":"demo","password":"","mode":"local","host":"8.8.8.8"})"));
-  assert(!provision(R"({"ssid":"demo","password":"","mode":"local","host":"10.0.0.999"})"));
+  assert(!provision(R"({"ssid":"demo","password":"","mode":"local","host":"auto"})"));
+  assert(!provision(R"({"ssid":"demo","password":"","mode":"local","appId":"1234abcd","unverified":true})"));
+  assert(!provision(R"({"ssid":"demo","password":"","host":"192.168.10.2","appId":"1234abcd","unverified":true})"));
   assert(!provision(R"({"ssid":"demo","password":"","appId":"12345678"})"));
   assert(!provision(R"({"ssid":"demo","password":"","appId":"12345678","unverified":"true"})"));
   assert(provision(R"({"ssid":"demo","password":"","appId":"1234abcd","unverified":true})"));
-  assert(!settings.local());
   assert(!provision(R"({"ssid":"demo","password":"short","appId":"1234abcd","unverified":true})"));
   assert(!provision(R"({"ssid":"demo\u0000bad","password":"","appId":"1234abcd","unverified":true})"));
-
-  assert(provision(R"({"ssid":"demo","password":"","mode":"local","host":"auto"})"));
-  assert(settings.local() && settings.automatic() && !settings.switchTo("hybrid"));
-  assert(!provision(R"({"ssid":"demo","password":"","mode":"local","host":"google.com"})"));
-  assert(provision(R"({"ssid":"demo","password":"","mode":"hybrid","appId":"1234abcd","unverified":true})"));
-  assert(settings.switchTo("local") && settings.automatic());
-  assert(!settings.switchTo("local") && !settings.switchTo("unknown"));
-  assert(settings.switchTo("hybrid") && settings.valid() && !settings.local());
-  assert(!strcmp(settings.appId, "1234abcd"));
-
-  fc::LocalDiscovery list;
-  const uint32_t base = 0xc0a80100, mask = 0xffffff00;
-  list.reset(0xfffffff0);
-  assert(!list.add(base, 8787, base + 1, mask));
-  assert(!list.add(base + 1, 8787, base + 1, mask));
-  assert(!list.add(base + 255, 8787, base + 1, mask));
-  assert(!list.add(base + 300, 8787, base + 1, mask));
-  assert(!list.add(0x08080808, 8787, 0x08080809, mask));
-  assert(!list.add(base + 2, 80, base + 1, mask));
-  assert(list.add(base + 2, 8787, base + 1, mask));
-  assert(!list.add(base + 2, 8787, base + 1, mask));
-  assert(list.contains(base + 2, 119983) && !list.contains(base + 2, 119984));
-  assert(!list.contains(base + 3, 10));
-  for (int i = 3; i <= 9; i++) assert(list.add(base + i, 8787, base + 1, mask));
-  assert(!list.add(base + 10, 8787, base + 1, mask));
-  list.reset(50);
-  assert(!list.contains(base + 2, 55));
-  assert(list.add(0xac1f0012, 8787, 0xac1f0011, mask));
-  assert(!list.add(0xac200012, 8787, 0xac200011, mask));
+  const std::string profile = R"({"ssid":"demo","password":"","appId":"1234abcd","sha256":")" +
+                              std::string(64, 'A') + "\"";
+  assert(provision((profile + "}").c_str()));
+  assert(provision((profile + R"(,"mode":"hybrid"})").c_str()));
+  assert(!settings.unverified && !strcmp(settings.appId, "1234abcd"));
+  assert(!provision((profile + R"(,"unverified":true})").c_str()));
+  assert(!provision((profile + R"(,"mode":"local"})").c_str()));
 
   fc::Survey survey;
   survey.add(1, -70);

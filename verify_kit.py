@@ -1,4 +1,4 @@
-"""Audit all pinned releases offline or fetch the exact files from public GitHub releases."""
+"""Audit the pinned Chromecast kit offline or fetch the exact files from public GitHub releases."""
 import argparse
 import hashlib
 from pathlib import Path, PurePosixPath
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 FAP_BUILD = "61b51941a3d19479cc5bbc7e3502eedc8b813791"
 CORE_BUILD = "836c390b97d690663aaead28116ee73fcbcda8ab"
 APIS = {"stock": (88, 2), "mntm-011": (86, 0)}
-APK = "flippercast-tv-debug.apk"
+BUNDLES = {f"esp-{p}.zip" for p in flash.TARGETS} | {f"flipper-f7-{f}.zip" for f in APIS}
 FAPS = {"flippercast.fap": "FlipperCast", "show_on_tv.fap": "Show on TV"}
 
 
@@ -70,26 +70,9 @@ def check_provenance(data, expected):
 
 def check_bundle(path):
     name = path.name
+    require(name in BUNDLES, f"Unsupported kit bundle: {name}")
     with ZipFile(path) as archive:
         members = check_members(archive)
-        if name == APK:
-            expected = {"assets/phone/" + n for n in (
-                "index.html", "phone.js", "phone.css", "sdk.js", "qr.js", "THIRD_PARTY.txt",
-                "backup.js", "imports.js", "library.js", "snapshots.js", "studio.js", "ui.js"
-            )}
-            expected |= {"assets/tv/" + n for n in (
-                "index.html", "tv.js", "tv.css", "sdk.js", "snapshot.js", "THIRD_PARTY.txt", "art.js", "views.js"
-            )}
-            require(expected <= members, "Missing offline runtime or notices")
-            for item in members:
-                if not item.startswith("assets/"):
-                    continue
-                require(not item.endswith((".mjs", ".test.js")) and "node_modules/" not in item,
-                        "Hybrid or test module in APK")
-                if item.endswith((".html", ".js", ".css")):
-                    body = archive.read(item)
-                    require(b"cast_receiver_framework.js" not in body, "CAF loader in offline runtime")
-            return
         require({"LICENSE", "SHA256SUMS"} <= members, "Missing license or checksums")
         sums = {}
         for line in archive.read("SHA256SUMS").decode("ascii").splitlines():
@@ -122,8 +105,7 @@ def check_bundle(path):
 
 def audit(directory, download=False):
     hashes = bootstrap.read_lock(ROOT / "downloads.sha256")
-    expected = {f"esp-{p}.zip" for p in flash.TARGETS} | {f"flipper-f7-{f}.zip" for f in APIS} | {APK}
-    require(set(hashes) == expected, "Pinned assets do not match supported profiles")
+    require(set(hashes) == BUNDLES, "Pinned assets do not match supported profiles")
     for name, digest in hashes.items():
         path = directory / name
         if download:

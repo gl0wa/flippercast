@@ -4,15 +4,13 @@
 #include "MediaServer.h"
 #include "Protocol.h"
 
-// UART is stop-and-wait. A hybrid package waits for each TV acknowledgement.
-// Local packages are held until verified. MP3 only buffers the sliding window.
+// Packages wait for each Cast acknowledgement. MP3 uses a sliding window.
 class Transfer {
   mbedtls_sha256_context hash{};
-  std::unique_ptr<char[]> package;
   char expected[65]{};
   size_t total = 0, offset = 0, pending = 0;
   bool pull = false, discardGrant = false;
-  bool audio = false, remote = false, waiting = false, ending = false;
+  bool audio = false, waiting = false, ending = false;
   uint32_t last = 0;
   MediaServer media;
   void (*emit)(const char *);
@@ -28,7 +26,6 @@ class Transfer {
 
   void done() {
     emit(R"({"v":1,"type":"done"})");
-    package.reset();
     total = 0;
     waiting = false;
   }
@@ -41,14 +38,13 @@ class Transfer {
     return send(line);
   }
 
-  bool begin(JsonObjectConst doc, bool local, IPAddress peer) {
+  bool begin(JsonObjectConst doc, IPAddress peer) {
     if (total || !doc["size"].is<uint32_t>() || !doc["size"].as<uint32_t>()) return false;
     offset = 0;
     waiting = ending = false;
     audio = doc["kind"] == "mp3";
     pull = audio && doc["seek"].is<bool>() && doc["seek"].as<bool>();
     pending = 0;
-    remote = !local && !audio;
     total = doc["size"].as<uint32_t>();
     if (mbedtls_sha256_starts_ret(&hash, 0)) return false;
     if (audio) {
@@ -57,25 +53,19 @@ class Transfer {
       if (url.isEmpty()) return false;
       String msg = "{\"v\":1,\"type\":\"media\",\"url\":\"" + url + "\"}";
       if (!send(msg.c_str())) return false;
-      if (pull) return true;
-    } else {
-      if (doc["kind"] != "package" || total > 16384 ||
-          !fc::text(doc["sha256"], 64, 64) || !fc::hex(doc["sha256"] | "", 64)) return false;
-      strcpy(expected, doc["sha256"].as<const char *>());
-      if (remote) {
-        StaticJsonDocument<256> out;
-        out["v"] = 1;
-        out["type"] = "begin";
-        out["kind"] = "package";
-        out["size"] = total;
-        out["sha256"] = expected;
-        return relay(out);
-      }
-      package.reset(new (std::nothrow) char[total + 1]);
-      if (!package) return false;
+      if (!pull) ack();
+      return true;
     }
-    ack();
-    return true;
+    if (doc["kind"] != "package" || total > 16384 ||
+        !fc::text(doc["sha256"], 64, 64) || !fc::hex(doc["sha256"] | "", 64)) return false;
+    strcpy(expected, doc["sha256"].as<const char *>());
+    StaticJsonDocument<256> out;
+    out["v"] = 1;
+    out["type"] = "begin";
+    out["kind"] = "package";
+    out["size"] = total;
+    out["sha256"] = expected;
+    return relay(out);
   }
 
   bool matches(const char *expectedHash) {
@@ -122,11 +112,9 @@ class Transfer {
       return ring.append(bytes, n);
     }
     if (mbedtls_sha256_update_ret(&hash, bytes, n)) return false;
-    if (audio) {
-      if (!media.ring.append(bytes, n)) return false;
-    } else if (package) memcpy(package.get() + offset, bytes, n);
+    if (audio && !media.ring.append(bytes, n)) return false;
     offset += n;
-    if (remote) {
+    if (!audio) {
       StaticJsonDocument<160> out;
       out["v"] = 1;
       out["type"] = "chunk";
@@ -134,28 +122,16 @@ class Transfer {
       out["data"] = encoded;
       return relay(out);
     }
-    if (audio && media.ring.room() < std::min(size_t(300), total - offset)) waiting = true;
+    if (media.ring.room() < std::min(size_t(300), total - offset)) waiting = true;
     else ack();
     return true;
   }
 
   bool finish(JsonObjectConst doc) {
     if (pull || offset != total || !matches(audio ? (doc["sha256"] | "") : expected)) return false;
-    if (remote) {
+    if (!audio) {
       ending = waiting = true;
       return send(R"({"v":1,"type":"end"})");
-    }
-    if (package) {
-      package[total] = 0;
-      if (memchr(package.get(), 0, total)) return false;
-      StaticJsonDocument<160> out;
-      out["v"] = 1;
-      out["type"] = "package";
-      out["raw"] = static_cast<const char *>(package.get());
-      size_t length = measureJson(out);
-      String body;
-      if (out.overflowed() || !body.reserve(length) || serializeJson(out, body) != length ||
-          !send(body.c_str())) return false;
     }
     done();
     return true;
@@ -168,8 +144,7 @@ class Transfer {
 
   void cancel(bool report = true) {
     media.close();
-    package.reset();
-    if (total && remote) send(R"({"v":1,"type":"abort"})");
+    if (total && !audio) send(R"({"v":1,"type":"abort"})");
     total = pending = 0;
     waiting = pull = false;
     if (report) emit(R"({"v":1,"type":"error","code":"transfer","message":"Transfer failed"})");
@@ -184,7 +159,7 @@ class Transfer {
     cancel(false);
   }
 
-  void request(JsonObjectConst doc, bool local, IPAddress peer) {
+  void request(JsonObjectConst doc, IPAddress peer) {
     if (discardGrant) {
       discardGrant = false;
       if (doc["type"] == "chunk") return;
@@ -192,12 +167,12 @@ class Transfer {
     last = millis();
     if (doc["type"] == "abort") return cancel(false);
     if (doc["type"] == "begin") {
-      if (!begin(doc, local, peer)) cancel();
+      if (!begin(doc, peer)) cancel();
     } else if (!total || waiting || !(doc["type"] == "chunk" ? chunk(doc) : finish(doc))) cancel();
   }
 
   void receipt(JsonObjectConst doc) {
-    if (!total || !remote) return;
+    if (!total || audio) return;
     if (waiting && ending && doc["type"] == "done") done();
     else if (waiting && !ending && doc["type"] == "ack" && doc["offset"] == offset) ack();
     else cancel();

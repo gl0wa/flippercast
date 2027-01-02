@@ -1,6 +1,6 @@
 # FlipperCast acceptance record
 
-A pass covers the named path only. The physical board, emulator and desktop receiver were separate tests. Hybrid Cast now has a physical Chromecast Ultra result. The offline TV app is a separate experiment.
+A pass covers the named path only. The physical board, emulator and desktop receiver were separate tests. Hybrid Cast now has a physical Chromecast Ultra result. Earlier offline and Android tests are historical records. Current TV sessions use only Google Cast.
 
 | Target | Build and deployment | Observed result |
 | --- | --- | --- |

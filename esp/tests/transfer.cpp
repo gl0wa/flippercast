@@ -15,11 +15,11 @@ int main() {
   static std::string response, sent;
   Transfer tx([](const char *line) { response = line; },
               [](const char *line) { sent = line; return true; });
-  auto push = [&](const char *json, bool local = true) {
+  auto push = [&](const char *json) {
     response.clear();
     StaticJsonDocument<1024> doc;
     assert(!deserializeJson(doc, json));
-    tx.request(doc.as<JsonObjectConst>(), local, {});
+    tx.request(doc.as<JsonObjectConst>(), {});
   };
   auto receipt = [&](const char *json) {
     StaticJsonDocument<256> doc;
@@ -29,34 +29,43 @@ int main() {
   const char *begin = R"({"type":"begin","kind":"package","size":2,"sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"})";
   const char *chunk = R"({"type":"chunk","offset":0,"data":"e30="})";
   const char *end = R"({"type":"end"})";
-  push(begin);
-  assert(response == R"({"v":1,"type":"ack","offset":0})");
+  auto start = [&]() {
+    push(begin);
+    assert(response.empty() && sent.find(R"("type":"begin")") != std::string::npos);
+    receipt(R"({"type":"ack","offset":0})");
+    assert(response == R"({"v":1,"type":"ack","offset":0})");
+  };
+  auto failed = [&]() {
+    assert(response.find("error") != std::string::npos && sent.find("abort") != std::string::npos);
+  };
+  start();
   push(chunk);
-  assert(response == R"({"v":1,"type":"ack","offset":2})");
-  push(end);
-  assert(sent == R"({"v":1,"type":"package","raw":"{}"})");
-  assert(response == R"({"v":1,"type":"done"})");
-  push(begin);
-  push(R"({"type":"chunk","offset":1,"data":"e30="})");
-  assert(response.find("error") != std::string::npos);
-  push(begin);
-  push(R"({"type":"chunk","offset":0,"data":"W10="})");
-  push(end);
-  assert(response.find("error") != std::string::npos);
-  push(begin, false);
-  assert(response.empty());
-  receipt(R"({"type":"ack","offset":0})");
-  push(chunk, false);
   assert(response.empty() && sent.find("e30=") != std::string::npos);
   receipt(R"({"type":"ack","offset":2})");
-  push(end, false);
-  assert(response.empty());
+  assert(response == R"({"v":1,"type":"ack","offset":2})");
+  push(end);
+  assert(response.empty() && sent == R"({"v":1,"type":"end"})");
   receipt(R"({"type":"done"})");
-  assert(response.find("done") != std::string::npos);
-  push(begin, false);
+  assert(response == R"({"v":1,"type":"done"})");
+  push(begin);
+  push(chunk); // No receiver ack yet.
+  failed();
+  start();
+  push(R"({"type":"chunk","offset":1,"data":"e30="})");
+  failed();
+  start();
+  push(chunk);
+  receipt(R"({"type":"ack","offset":1})");
+  failed();
+  start();
+  push(R"({"type":"chunk","offset":0,"data":"W10="})");
+  receipt(R"({"type":"ack","offset":2})");
+  push(end); // Hash mismatch despite valid receiver acknowledgements.
+  failed();
+  push(begin);
   tx.poll(false);
   assert(response.find("error") != std::string::npos && sent.find("abort") != std::string::npos);
-  push(begin, false);
+  push(begin);
   now = 11000;
   tx.poll(true);
   assert(response.find("error") != std::string::npos);

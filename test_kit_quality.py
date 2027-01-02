@@ -20,24 +20,25 @@ class QualityTests(unittest.TestCase):
         self.directory = Path(temp.name)
 
     def test_partial_kit_is_never_published(self):
-        names = ['esp-flipper-s2.zip', 'flipper-f7-stock.zip', verify_kit.APK]
+        names = ['esp-flipper-s2.zip', 'flipper-f7-stock.zip']
         hashes = {n: hashlib.sha256(n.encode()).hexdigest() for n in names}
         for failure, expected, message in [
             (BytesIO(b'corrupt'), ValueError, 'Checksum mismatch'),
             (ConnectionResetError('interrupted'), ConnectionResetError, 'interrupted'),
             (BytesIO(bytes(1025)), ValueError, 'Oversized download'),
         ]:
-            with self.subTest(message=message), patch('sys.argv', ['bootstrap.py', '--with-android', '--output', str(self.directory / 'kit')]), \
+            with self.subTest(message=message), patch('sys.argv', ['bootstrap.py', '--output', str(self.directory / 'kit')]), \
                  patch.object(bootstrap, 'read_lock', return_value=hashes), \
                  patch.object(bootstrap, 'MAX_DOWNLOAD', 1024), \
-                 patch.object(bootstrap, 'urlopen', side_effect=[BytesIO(n.encode()) for n in names[:2]] + [failure]) as get:
+                 patch.object(bootstrap, 'urlopen', side_effect=[BytesIO(names[0].encode()), failure]) as get:
                 with self.assertRaisesRegex(expected, message):
                     bootstrap.main()
-                self.assertEqual(get.call_count, 3)
+                self.assertEqual(get.call_count, 2)
                 self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_all_board_and_firmware_combinations(self):
         hashes = bootstrap.read_lock(verify_kit.ROOT / 'downloads.sha256')
+        self.assertEqual(set(hashes), verify_kit.BUNDLES)
         for board in verify_kit.flash.TARGETS:
             for fw in verify_kit.APIS:
                 target = self.directory / f'{board}-{fw}'
@@ -51,7 +52,8 @@ class QualityTests(unittest.TestCase):
     def test_invalid_lock_entries(self):
         path = self.directory / 'lock'
         valid = 'a' * 64 + '  esp-wroom.zip\n'
-        for line in (valid + valid, valid.replace('wroom', '../outside'), valid[1:], valid.replace('.zip','.exe')):
+        for line in (valid + valid, valid.replace('wroom', '../outside'), valid[1:],
+                     valid.replace('.zip', '.exe'), valid.replace('esp-wroom.zip', 'flippercast-tv-debug.apk')):
             path.write_text(line)
             with self.assertRaises(ValueError):
                 bootstrap.read_lock(path)
@@ -77,11 +79,10 @@ class QualityTests(unittest.TestCase):
                 with self.subTest(line=bad), self.assertRaisesRegex(ValueError, "provenance"):
                     verify_kit.check_provenance(bad.encode(), expected)
 
-    def test_bad_elf_and_missing_offline_assets(self):
+    def test_bad_elf(self):
         with self.assertRaisesRegex(ValueError, 'ARM FAP'):
             verify_kit.check_fap(bytes(100), 'FlipperCast', (88, 2))
-        apk = self.directory / verify_kit.APK
-        with ZipFile(apk, 'w') as archive:
-            archive.writestr('assets/tv/index.html', 'empty')
-        with self.assertRaisesRegex(ValueError, 'offline runtime'):
-            verify_kit.check_bundle(apk)
+
+    def test_auditor_rejects_apk_before_opening(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported kit bundle'):
+            verify_kit.check_bundle(self.directory / 'flippercast-tv-debug.apk')

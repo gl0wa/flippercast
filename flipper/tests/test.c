@@ -2,7 +2,7 @@
 #include "../launcher/package.h"
 #include "../launcher/request.h"
 #include "../launcher/guide.h"
-#include "../launcher/inbox.h"
+#include "../legacy/inbox.h"
 #include "../example/demo.h"
 #include <assert.h>
 #include <stdio.h>
@@ -109,7 +109,7 @@ static void phone(void) {
     sha256_update(&ctx, bytes, 1);
     fc_hash_finish(&ctx, in.sha);
     assert(!fc_verify_offer(&in, &pkg, scratch, sizeof scratch)); // matching hash, invalid package
-    puts("phone offer, bounded download and verification tests passed");
+    puts("Legacy UART offer and verification tests passed");
 }
 
 static size_t read_file(const char* path, char* buf) {
@@ -221,9 +221,12 @@ static void guide(void) {
     // A stale active session must never route buttons to the TV.
     assert(tv_action(false, true, true, "local") == CheckBoard);
     assert(tv_action(true, false, true, "local") == CheckWifi);
-    assert(tv_action(true, true, false, "local") == FindLocal);
+    assert(tv_action(true, true, false, "local") == RestoreCast);
     assert(tv_action(true, true, false, "hybrid") == FindCast);
-    assert(tv_action(true, true, true, "local") == OpenRemote);
+    assert(tv_action(true, true, true, "local") == StopOld);
+    assert(tv_action(true, true, true, "hybrid") == OpenRemote);
+    assert(tv_action(true, false, false, "setup") == SetupUsb);
+    assert(tv_action(true, true, true, "") == SetupUsb);
     char rows[4][RowWidth];
     for(TvAction action = CheckBoard; action <= OpenRemote; action++) {
         const char* title = tv_guide(action, rows);
@@ -231,15 +234,6 @@ static void guide(void) {
         for(unsigned i = 0; i < 4; i++)
             assert(*rows[i] && strlen(rows[i]) <= 20);
         assert(strstr(rows[2], "OK") && strstr(rows[3], "Back"));
-    }
-    for(unsigned cursor = 0; cursor < 6; cursor++) {
-        tv_digits(rows[0], "012345", cursor);
-        assert(strlen(rows[0]) == 18);
-        for(unsigned i = 0; i < 6; i++) {
-            assert(rows[0][i * 3] == (i == cursor ? '[' : ' '));
-            assert(rows[0][i * 3 + 1] == '0' + (int)i);
-            assert(rows[0][i * 3 + 2] == (i == cursor ? ']' : ' '));
-        }
     }
 }
 

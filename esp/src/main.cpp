@@ -3,7 +3,6 @@
 #include <esp_wifi.h>
 #include "Transfer.h"
 #include "Catalog.h"
-#include "SdRelay.h"
 #ifdef ATOMCAST_BLE
 #include "BlePad.h"
 #include "BlePadEvents.h"
@@ -24,7 +23,6 @@ static Preferences store;
 static void flipperOnly(const char *line);
 static Transfer transfer(flipperOnly, send);
 static uint32_t session;
-static SdRelay sd;
 static bool scanning, sendCapabilities;
 static uint32_t lastRemoteScan;
 static uint32_t scanStarted;
@@ -59,8 +57,8 @@ static void capabilities() {
 #endif
   char msg[320];
   snprintf(msg, sizeof msg,
-      R"({"v":1,"type":"capabilities","capabilities":{"schemaVersion":"1.0.0","runtime":"1.0.0","sdk":"1.0.0","board":"%s","mode":"%s","permissions":["signal.wifi","signal.subghz","player.sd","controller.input"]}})",
-      board, settings.local() ? "local" : "hybrid");
+      R"({"v":1,"type":"capabilities","capabilities":{"schemaVersion":"1.0.0","runtime":"1.0.0","sdk":"1.0.0","board":"%s","mode":"hybrid","permissions":["signal.wifi","signal.subghz","player.sd","controller.input"]}})",
+      board);
   send(msg);
 }
 static const char *lastTV, *lastBLE;
@@ -81,7 +79,7 @@ void event(const JsonDocument &doc, bool forward) {
   if (doc.overflowed() || measureJson(doc) > limit) return;
   serializeJson(doc, line);
   // Only bridge-generated diagnostics may reach the USB console. TV
-  // feedback, discovery labels, pairing tickets and transfer events stay private.
+  // feedback, discovery labels and transfer events stay private.
   if (doc["type"] == "status" || doc["type"] == "error" || doc["type"] == "discovered")
     output(line);
   else flipperOnly(line);
@@ -108,10 +106,7 @@ static const char *ble() {
 static void publishStatus(bool notifyTV) {
   uint32_t next = connectedSession();
   if (next != session) {
-    if (session) {
-      transfer.poll(false);
-      sd.clear();
-    }
+    if (session) transfer.poll(false);
     session = next;
   }
   StaticJsonDocument<JSON_OBJECT_SIZE(15)> doc;
@@ -120,7 +115,7 @@ static void publishStatus(bool notifyTV) {
   doc["bridge"] = "flippercast";
   doc["wifi"] = lastNetwork = WiFi.isConnected();
   doc["configured"] = configured;
-  doc["mode"] = !configured ? "setup" : settings.local() ? "local" : "hybrid";
+  doc["mode"] = configured ? "hybrid" : "setup";
   doc["cast"] = lastTV = tvState();
   doc["playing"] = session != 0;
   doc["session"] = session;
@@ -155,18 +150,11 @@ void feedback(const uint8_t *bytes, size_t length) {
     if (!text(doc["action"], 1, 24)) return;
     if (doc["action"] == "music" || doc["action"] == "library") {
       char out[catalog::maxBytes + 1];
-      if (settings.local() || !catalog::request(doc.as<JsonObjectConst>()) ||
+      if (!catalog::request(doc.as<JsonObjectConst>()) ||
           !catalog::encode(doc, bytes, length, out)) return;
       if (doc["action"] == "music" && doc["command"] != "list") transfer.stopAudio();
       return flipperOnly(out);
     }
-  }
-  if (type == "sd_offer" && settings.local() && playing()) {
-    if (!sd.offer(doc.as<JsonObjectConst>(), millis())) return error("sd_transfer");
-    char offer[160];
-    if (measureJson(doc) >= sizeof offer) return error("sd_transfer");
-    serializeJson(doc, offer);
-    return flipperOnly(offer);
   }
   if (type == "ack" || type == "done" || type == "error") transfer.receipt(doc.as<JsonObjectConst>());
   else if (type == "ready" || type == "request" || type == "state") {
@@ -207,7 +195,7 @@ static void pollPad() {
   static uint32_t last;
   static BlePadEvents events;
   const uint32_t now = millis();
-  if (now - last < (settings.local() ? 100u : 25u)) return;
+  if (now - last < 25u) return;
   last = now;
   StaticJsonDocument<320> doc;
   if (events.update(now, playing(), blePadRead(), doc)) event(doc, true);
@@ -235,7 +223,7 @@ static void handle(char *line, bool usb) {
   if (type == "status") return status();
   if (type == "music" || type == "library") {
     char out[catalog::maxBytes + 1];
-    if (usb || settings.local() || !session || session != connectedSession() ||
+    if (usb || !session || session != connectedSession() ||
         !catalog::reply(obj) ||
         !catalog::encode(doc, reinterpret_cast<const uint8_t *>(line), length, out)) return;
     if (!send(out)) error("send");
@@ -246,31 +234,17 @@ static void handle(char *line, bool usb) {
     if (!next.read(obj)) return error("settings");
     return saveAndRestart(next);
   }
-  if (type == "mode" && !usb) {
-    if (!configured || !obj["confirm"].is<bool>() || !obj["confirm"].as<bool>() ||
-        !text(obj["mode"], 5, 6)) return error("settings");
-    if (strcmp(tvState(), "idle") && strcmp(tvState(), "local")) return error("busy");
-    Settings next = settings;
-    if (!next.switchTo(obj["mode"].as<const char *>())) return error("USB setup needed");
-    output(R"({"v":1,"type":"restarting"})");
-    return saveAndRestart(next);
-  }
-  if (type == "sd_get" || type == "sd_result") {
-    if (usb || !settings.local() || !playing() || !sd.request(obj, millis(), postSd, flipperOnly))
-      return error("sd_transfer");
-    return;
-  }
   if (type == "input") {
     const char *name = obj["key"] | "";
     if (!text(obj["key"], 1, 10) || !key(name)) return error("key");
     char msg[72];
     snprintf(msg, sizeof msg, R"({"v":1,"type":"input","key":"%s"})", name);
     if (!send(msg)) error("not_connected");
-  } else if (type == "discover" || type == "launch" || type == "stop" || type == "local") {
+  } else if (type == "discover" || type == "launch" || type == "stop") {
     commandTV(obj);
   } else if (type == "begin" || type == "chunk" || type == "end" || type == "abort") {
     if (!playing() && type != "abort") return error("not_connected");
-    transfer.request(obj, settings.local(), target());
+    transfer.request(obj, target());
   } else if (type == "scan") {
     scan();
   } else if (type == "signal" && obj["band"] == "subghz") {
@@ -326,7 +300,6 @@ void run() {
     sendCapabilities = false;
   }
   active = playing();
-  if (!active) sd.clear();
   // Revoke the previous stream before polling the HTTP socket, even when
   // Cast switched transports without an intervening disconnected poll.
   if (session != connectedSession() || lastNetwork != WiFi.isConnected() ||

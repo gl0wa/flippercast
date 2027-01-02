@@ -5,7 +5,7 @@ per LF (CRLF accepted), up to 511 bytes excluding LF. Ignore boot noise
 and unknown events. Every object has integer `v` 1 and string `type`.
 No command echo. USB supports provisioning and bridge diagnostics. The
 private SD protocols below require the Flipper UART. Discovery labels,
-pairing tickets, receiver feedback and transfer events stay off USB.
+receiver feedback and transfer events stay off USB.
 The PlatformIO build disables the Cast sender's raw console diagnostics.
 
 ## Requests
@@ -32,6 +32,11 @@ launch with `confirm:true` within six seconds. Never retry automatically.
 Stop only targets an owned session. Input keys are lowercase
 `up`, `down`, `left`, `right`, `ok`, `back`. Successful input is silent.
 
+A failed Cast open reports `error.code` as `certificate` only for sender
+states `Pin failed`, `No cert` and `Pin required`. Check the device and
+[verify its current certificate](README.md#usb-setup) before changing a pin.
+All other open failures, including `TLS failed`, report `connect`.
+
 Pair opens a 30 s BLE HID gamepad window for P2 and interrupts automatic
 reconnection. Repeating Pair leaves the original deadline in place. Cancel
 or timeout resumes reconnection if a saved bond exists. Forget disconnects
@@ -42,7 +47,7 @@ Scan starts one passive Wi-Fi survey.
 ## Example asynchronous events
 
 ```jsonl
-{"v":1,"type":"status","wifi":true,"configured":true,"cast":"connected","playing":true,"session":12345,"ble":"idle"}
+{"v":1,"type":"status","wifi":true,"configured":true,"mode":"hybrid","cast":"connected","playing":true,"session":12345,"ble":"idle"}
 {"v":1,"type":"tv","index":0,"name":"Demo TV"}
 {"v":1,"type":"discovered","count":1}
 {"v":1,"type":"error","code":"replace"}
@@ -57,90 +62,26 @@ B/R3=2, LB=4, RB=8. Status can include extra diagnostics.
 Custom Cast namespace `urn:x-cast:org.flippercast.v1` carries input,
 signal and pad events. TV feedback is untrusted data.
 
-USB only, store settings in device NVS and reboot (example values only).
-Use a registered app ID. No credentials in source or logs.
+## USB provisioning
+
+USB alone can store settings in NVS and reboot the bridge. Use the
+[setup helper](README.md#usb-setup) and keep credentials out of logs.
+The example uses a synthetic fingerprint and app ID.
 
 ```jsonl
-{"v":1,"type":"provision","ssid":"Example","password":"example-only","appId":"1234ABCD","unverified":true}
+{"v":1,"type":"provision","mode":"hybrid","ssid":"Example","password":"example-only","appId":"1234ABCD","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 ```
 
-Use a verified leaf certificate `sha256` (64 hex digits) instead of
-`unverified:true` outside isolated development. Self-signed Cast leaves
-rotate. Unverified mode encrypts traffic without authenticating the peer.
+`hybrid` identifies Cast in provisioning, status and capabilities. Older
+Cast provisioning frames may omit `mode`. The bridge rejects `host`, other
+modes and retired commands (`local`, `mode`, `sd_get`, `sd_result`). It
+ignores receiver `sd_offer` events. Unconfigured bridges report `setup`.
 
-## Local Android TV
-
-Use USB to provision a private IPv4 address or `auto` for LAN discovery. This selects local
-mode explicitly. No Cast discovery, Google or automatic fallback.
-Open pairing on the TV, then send the second line from USB or Flipper.
-
-```jsonl
-{"v":1,"type":"provision","ssid":"Example","password":"example-only","mode":"local","host":"192.168.10.2"}
-{"v":1,"type":"local","code":"123456"}
-{"v":1,"type":"pending","ticket":"abcdef"}
-```
-
-Compare the six-character ticket prefix with the TV and confirm there.
-The bridge polls the [Android endpoint](https://github.com/gl0wa/flippercast-receiver/blob/main/android/API.md)
-until accepted or timed out. The one-hour bearer token lives in RAM.
-Stop revokes it. HTTP is plaintext. Keep the LAN isolated. Wi-Fi credentials and TLS pins are never read back.
-
-With a discovery-capable APK, leave the TV pairing panel open. Send
-`{"v":1,"type":"discover"}` in local mode. The bridge looks up
-`_flippercast._tcp.local.` via mDNS. Only distinct private IPv4 addresses
-on the same subnet at TCP 8787 appear in `tv.name`. The bridge ignores
-remote labels and TXT records. Compare the numeric address with the TV
-before sending `{"v":1,"type":"local","host":"192.168.10.2","code":"123456"}`.
-The supplied host must be one of up to eight results from the latest scan
-within 120 seconds. Losing Wi-Fi clears the results. Discovery alone sends
-no HTTP request. A manual provisioned address remains available when
-multicast is blocked. The development kit 2 APK requires that manual path.
-
-Only a local UART command after device approval can switch the existing
-hybrid configuration to local discovery. Use
-`{"v":1,"type":"mode","mode":"local","confirm":true}`. The idle bridge
-retains its Cast settings in NVS and restarts. Returning to hybrid requires
-the same explicit action with `"mode":"hybrid"`. A local-only installation
-has no Cast settings and requires USB provisioning to enable hybrid.
-An active or pending session blocks the switch.
-
-## Phone to Flipper SD through local Android TV
-
-Pair both the phone and bridge with the same TV. From the paired phone,
-POST `{"v":1,"type":"sd_offer","raw":"..."}` to `/api/message` with
-the exact UTF-8 package text. The TV holds one offer in RAM for 120 seconds
-and binds it to the originating phone and the paired bridge that polls it.
-The bridge forwards only the size and lowercase SHA-256 from `/api/poll`.
-An offer alone never fetches package data or writes the SD card.
-
-1. Select **Receive from phone** on the Flipper to issue the first `sd_get`.
-2. Each UART request goes to `/api/message` with the bridge's bearer token.
-   Each successful response supplies one `sd_data` at that byte offset,
-   with 1–240 bytes encoded in standard padded base64. Advance by the decoded
-   byte count. The bridge checks offset, digest identity, remaining capacity
-   and encoding. The total size must be 1–16384 bytes.
-3. Flipper verifies SHA-256 and validates the package. Review it and approve
-   installation on the Flipper. The Flipper reports `installed`, `rejected`
-   or `failed` to the TV through the bridge. Only the originating phone
-   sees `sdStatus` in `/api/state`, beginning with `pending`. A digest
-   checks integrity and does not establish a publisher's identity.
-
-Example UART exchange for the two bytes `{}`. This is invalid as a package,
-so the final status is `failed`.
-
-```jsonl
-{"v":1,"type":"sd_offer","size":2,"sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}
-{"v":1,"type":"sd_get","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","offset":0}
-{"v":1,"type":"sd_data","offset":0,"data":"e30="}
-{"v":1,"type":"sd_result","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","status":"failed"}
-```
-
-These four message types use only the Flipper UART and the paired local
-Android session. The ESP excludes offers and package bytes from USB
-diagnostics and rejects USB download requests. Invalid chunks, missing or
-expired offers and HTTP failures produce an `error` with code `sd_transfer`.
-After a lost connection, start a new offer once the previous one expires.
-Success for `sd_result` is silent.
+Use a verified leaf certificate SHA-256 (64 hex digits). On certificate
+rotation, independently verify the replacement and repeat USB setup.
+The bridge never falls back from a pin to unauthenticated TLS. For isolated
+development only, an explicit boolean `unverified:true` in place of
+`sha256` disables peer authentication.
 
 ## Flipper SD to TV
 
@@ -161,10 +102,9 @@ Example framing for the two bytes `{}` (not a valid SDK package):
 ```
 
 Send `{"v":1,"type":"abort"}` to discard the current transfer and close
-the media endpoint. An error includes code and message. Hybrid packages
-relay receiver acknowledgements. Local packages send the verified text
-in `package.raw` via HTTP. Done means transport completion only. The TV
-validates SDK compatibility and installation separately.
+the media endpoint. An error includes code and message. For packages, the
+bridge relays Cast receiver acknowledgements. Done means transport
+completion only. The receiver validates SDK compatibility separately.
 
 ```jsonl
 {"v":1,"type":"signal","band":"subghz","frequency":433920000,"rssi":-87}
@@ -172,7 +112,7 @@ validates SDK compatibility and installation separately.
 
 Only send a Sub-GHz sample after Flipper user consent.
 
-### Hybrid SD browsing and library
+### Cast SD browsing and library
 
 The bridge reports a non-secret `status.session` number on the Flipper
 UART. It is zero while disconnected. A new connection or a change of Cast
@@ -180,7 +120,7 @@ session or transport gets a fresh number in 1–2147483647. Clear consent,
 open files and cached IDs when the number changes. It is neither the
 Cast session ID nor an authentication credential.
 
-Only the connected hybrid TV may send the following requests. The ESP
+Only the connected Cast receiver may send the following requests. The ESP
 checks and forwards them to the launcher. Replies travel from UART back
 to the TV. Both directions use compact JSON up to 500 UTF-8 bytes with
 literal strings, exact field sets and no duplicate keys. Integers `seq`
@@ -265,13 +205,12 @@ behavior remains unverified.
 
 Cast `ready`, `state` and `request` events return to UART. Wi-Fi scan
 requests from the owned TV are rate limited. Sensitive TV requests
-including pairing and forget require a local command. S2 reports
+including gamepad pairing and forget require a serial command. S2 reports
 `unavailable`. BLE states include idle, pairing, connecting, connected,
 reconnecting, forgetting and failed.
 
 The USB helper checks `status.bridge` for `flippercast` before provisioning.
-For a paired local session the bridge polls `/api/poll` every 1.5 seconds
-for TV requests or focus state. A connected pad refreshes at least once
-per second while the main loop is responsive. Both modes send BLE status.
+A connected pad refreshes at least once per second while the main loop
+is responsive. The bridge sends BLE status to the Cast receiver.
 Passive scans retain up to 96 AP records temporarily for aggregation.
 Failure includes the ESP-IDF driver code and error name.

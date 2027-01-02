@@ -2,6 +2,7 @@
 // clock, UART, scanner and SD. No firmware or hardware is needed.
 #include "../../launcher/main.c"
 #include "../../launcher/store.h"
+#include "../../example/show.c"
 #include <assert.h>
 
 typedef struct {
@@ -26,7 +27,8 @@ static uint32_t now;
 static unsigned indexes;
 static size_t heap = 65536;
 static char output[4096];
-static bool manual;
+static bool manual, confirm;
+static const char** replies;
 
 uint32_t furi_get_tick(void) {
     return now;
@@ -45,7 +47,13 @@ void fc_close(FcClient* c) {
 }
 const FcJson* fc_poll(FcClient* c) {
     UNUSED(c);
-    return NULL;
+    static FcReceiver rx;
+    assert(replies && *replies);
+    const char* line = *replies++;
+    while(*line)
+        assert(!fc_receive(&rx, *line++));
+    assert(fc_receive(&rx, '\n'));
+    return &rx.event;
 }
 uint32_t fc_dropped(FcClient* c) {
     UNUSED(c);
@@ -173,15 +181,8 @@ bool fc_browse(FcSD* sd, FcBrowse action) {
 }
 bool fc_confirm(DialogsApp* dialogs, const char* title, const char* text, const char* action) {
     UNUSED(dialogs);
-    UNUSED(title);
-    UNUSED(text);
-    UNUSED(action);
-    return false;
-}
-FcSdResult fc_install_offer(FcSD* sd, const FcInbox* inbox) {
-    UNUSED(sd);
-    UNUSED(inbox);
-    return FcFailedResult;
+    assert(*title && *text && *action);
+    return confirm;
 }
 
 static void receive(App* a, const char* line) {
@@ -362,16 +363,157 @@ static void remote(App* a) {
     receive(a, "{\"v\":1,\"type\":\"status\",\"wifi\":true,\"playing\":true,"
                "\"mode\":\"local\",\"session\":19}");
     receive(a, LIST);
-    STATUS("unsupported");
+    assert(!*output && !a->playing && !a->session);
     receive(a, PAGE);
     assert(!*output);
     end_session(a);
+}
 
-    a->page = Discover;
-    a->waiting = true;
-    receive(a, "{\"v\":1,\"type\":\"error\",\"code\":\"connect\"}");
-    redraw(a);
-    assert(a->page == Reconnect && strstr(a->screen.row[1], "pin"));
+#define IDLE "{\"v\":1,\"type\":\"status\",\"wifi\":true,\"mode\":\"hybrid\",\"playing\":false}"
+#define LEGACY "{\"v\":1,\"type\":\"status\",\"wifi\":true,\"mode\":\"local\",\"playing\":false}"
+#define OLD_SESSION "{\"v\":1,\"type\":\"status\",\"wifi\":true,\"mode\":\"local\",\"playing\":true,\"session\":13}"
+
+static void example_cast_only(void) {
+    const char* active = "{\"v\":1,\"type\":\"status\",\"wifi\":true,\"mode\":\"hybrid\",\"playing\":true}";
+    const char* events[] = {OLD_SESSION, LEGACY, IDLE, active, OLD_SESSION, NULL};
+    replies = events;
+    for(int i = 0; i < 2; ++i) {
+        output[0] = 0;
+        show(NULL);
+        assert(strstr(output, "\"status\"") && !strstr(output, "\"launch\"") && !strstr(output, "\"begin\""));
+    }
+    output[0] = 0;
+    show(NULL);
+    assert(strstr(output, "\"launch\"") && !strstr(output, "confirm") && strstr(output, "\"begin\""));
+    assert(strstr(output, "\"abort\"") && !*replies);
+    replies = NULL;
+}
+
+static void cast_only(void) {
+    Storage storage = {0};
+    App a = {.sd = {.storage = &storage}};
+    receive(&a, OLD_SESSION);
+    assert(!a.playing && !a.session && connection(&a) == StopOld);
+    receive(&a, "{\"v\":1,\"type\":\"sd_offer\",\"size\":32,\"sha256\":"
+                "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}");
+    assert(!*output);
+    redraw(&a);
+    assert(!strcmp(a.screen.title, "FlipperCast") && !strcmp(a.screen.row[0], "Connect to TV"));
+    for(unsigned i = 0; i < ItemCount; ++i) {
+        assert(!strstr(items[i], "local") && !strstr(items[i], "phone") && !strstr(items[i], "mode"));
+    }
+    press(&a, InputKeyOk, InputTypeShort);
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(a.page == Guide && !*output);
+    confirm = true;
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(strstr(output, "\"stop\"") && !strstr(output, "\"mode\""));
+    receive(&a, LEGACY);
+    assert(connection(&a) == RestoreCast);
+    confirm = false;
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(!*output);
+    confirm = true;
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(strstr(output, "\"mode\":\"hybrid\",\"confirm\":true"));
+    confirm = false;
+    receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"USB setup needed\"}");
+    receive(&a, LEGACY);
+    redraw(&a);
+    assert(connection(&a) == SetupUsb && strstr(a.screen.row[0], "USB"));
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(strstr(output, "\"status\"") && !strstr(output, "\"mode\""));
+    receive(&a, "{\"v\":1,\"type\":\"status\",\"mode\":\"setup\",\"wifi\":false}");
+    assert(connection(&a) == SetupUsb);
+    receive(&a, LEGACY);
+    press(&a, InputKeyBack, InputTypeShort);
+    a.item = Find;
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(a.page == Guide && !*output);
+    confirm = true;
+    press(&a, InputKeyOk, InputTypeShort);
+    confirm = false;
+    receive(&a, "{\"v\":1,\"type\":\"restarting\"}");
+    assert(connection(&a) == CheckBoard && a.page == Restarting);
+    receive(&a, IDLE);
+    tick(&a);
+    assert(a.page == Guide && connection(&a) == FindCast);
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(a.page == Discover && strstr(output, "\"discover\""));
+    receive(&a, LEGACY);
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(a.page == Guide && !*output);
+
+    connected(&a, 13);
+    a.page = Remote;
+    allow(&a);
+    receive(&a, OLD_SESSION);
+    assert(!indexes && !a.playing && a.sharing == Unasked);
+    receive(&a, "{\"v\":1,\"type\":\"request\",\"action\":\"scan\",\"band\":\"subghz\"}");
+    assert(!a.request && !*output);
+    press(&a, InputKeyRight, InputTypeShort);
+    assert(a.page == Guide && !*output);
+    connected(&a, 14);
+    receive(&a, "{\"v\":1,\"type\":\"status\",\"wifi\":true,\"playing\":true,\"session\":14}");
+    assert(!a.playing && connection(&a) == SetupUsb);
+}
+
+static void select_tv(App* a) {
+    receive(a, IDLE);
+    discover(a);
+    receive(a, "{\"v\":1,\"type\":\"tv\",\"index\":0,\"name\":\"Room\"}");
+    press(a, InputKeyOk, InputTypeShort);
+    assert(a->waiting && strstr(output, "\"launch\"") && !strstr(output, "confirm"));
+}
+
+static void cast_launch(void) {
+    App a = {0};
+    select_tv(&a);
+    receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"connect\"}");
+    redraw(&a);
+    assert(a.page == Reconnect && strstr(a.screen.row[1], "Wi-Fi") && a.issue == NoIssue);
+    assert(!strstr(a.screen.row[0], "pin") && !strstr(a.screen.row[1], "pin"));
+    select_tv(&a);
+    receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"certificate\"}");
+    redraw(&a);
+    assert(strstr(a.screen.title, "certificate") && strstr(a.screen.row[1], "USB"));
+    connected(&a, 75);
+    a.page = Remote;
+    receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"certificate\"}");
+    tick(&a);
+    assert(a.page == Reconnect && !a.playing && a.issue == CertificateError);
+    for(int i = 0; i < 4; ++i) {
+        select_tv(&a);
+        receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"replace\"}");
+        press(&a, InputKeyOk, InputTypeShort);
+        assert(a.page == Replace && !*output); // Never confirm before showing the prompt.
+        redraw(&a);
+        assert(!strcmp(a.screen.row[0], "Room") && strstr(a.screen.row[2], "5.5"));
+        now += 4500;
+        redraw(&a);
+        assert(strstr(a.screen.row[2], "1.0"));
+        if(i == 0) {
+            press(&a, InputKeyBack, InputTypeShort);
+            assert(a.page == Home && !*output);
+        } else if(i == 1) {
+            now += 1000;
+            press(&a, InputKeyOk, InputTypeShort);
+            assert(!*output);
+            tick(&a);
+            assert(a.page == Reconnect && !strstr(output, "confirm"));
+            redraw(&a);
+            assert(strstr(a.screen.row[1], "5.5"));
+        } else if(i == 2) {
+            receive(&a, LEGACY);
+            press(&a, InputKeyOk, InputTypeShort);
+            assert(!*output);
+        } else {
+            press(&a, InputKeyOk, InputTypeShort);
+            assert(strstr(output, "\"index\":0,\"confirm\":true"));
+            connected(&a, 77);
+            assert(a.page == Remote);
+        }
+    }
 }
 
 static void change(App* a, const char* command, unsigned id) {
@@ -484,6 +626,9 @@ static void remote_recovery(void) {
 }
 
 int main(void) {
+    example_cast_only();
+    cast_only();
+    cast_launch();
     remote_recovery();
     char frame[FC_FRAME];
     memset(frame, 'x', sizeof frame);
@@ -529,5 +674,5 @@ int main(void) {
     remote(&app);
     library(&app);
     assert(!indexes && !file.open);
-    puts("Launcher consent, remote, session lifecycle and SD bookmark tests passed");
+    puts("Cast recovery, replacement, consent, session and SD bookmark tests passed");
 }

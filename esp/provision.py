@@ -3,7 +3,6 @@
 
 import argparse
 import getpass
-import ipaddress
 import json
 import re
 import sys
@@ -19,28 +18,20 @@ def prompt(label):
 
 
 def settings(mode):
+    if mode != "hybrid":
+        raise ValueError
     data = dict(v=1, type="provision", mode=mode)
-    if mode == "local":
-        address = prompt("Android TV LAN IPv4 (Enter for local discovery): ")
-        data["host"] = "auto"
-        if address:
-            ip = ipaddress.IPv4Address(address)
-            if not any(ip in ipaddress.ip_network(n) for n in
-                       ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-                raise ValueError
-            data["host"] = str(ip)
+    app_id = prompt("Registered Cast app ID: ")
+    if not re.fullmatch("[0-9a-fA-F]{8}", app_id):
+        raise ValueError
+    data["appId"] = app_id
+    pin = prompt("Verified leaf SHA-256, or type UNVERIFIED for isolated testing: ")
+    if pin == "UNVERIFIED":
+        data["unverified"] = True
+    elif re.fullmatch("[0-9a-fA-F]{64}", pin):
+        data["sha256"] = pin
     else:
-        app_id = prompt("Registered Cast app ID: ")
-        if not re.fullmatch("[0-9a-fA-F]{8}", app_id):
-            raise ValueError
-        data["appId"] = app_id
-        pin = prompt("Verified leaf SHA-256, or type UNVERIFIED for isolated testing: ")
-        if pin == "UNVERIFIED":
-            data["unverified"] = True
-        elif re.fullmatch("[0-9a-fA-F]{64}", pin):
-            data["sha256"] = pin
-        else:
-            raise ValueError
+        raise ValueError
     ssid = prompt("Wi-Fi SSID: ")
     password = prompt("Wi-Fi password, empty for an open network: ")
     if not 1 <= len(ssid.encode()) <= 32 or password and not 8 <= len(password.encode()) <= 63:
@@ -89,7 +80,7 @@ def main():
     import serial
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="exact USB console port")
-    parser.add_argument("--mode", required=True, choices=["local", "hybrid"])
+    parser.add_argument("--mode", default="hybrid", choices=["hybrid"], help="Cast wire mode (default: hybrid)")
     args = parser.parse_args()
     try:
         with serial.Serial(args.port, 115200, timeout=0.25, write_timeout=2) as port:
