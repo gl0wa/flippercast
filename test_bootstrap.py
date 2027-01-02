@@ -26,19 +26,30 @@ class KitTest(unittest.TestCase):
                     bootstrap.main()
                 get.assert_not_called()
 
-    def test_matching_release_sources(self):
-        for name, repo in [("flippercast-tv-debug.apk", "flippercast-receiver"),
-                           ("esp-flipper-s2.zip", "flippercast"),
-                           ("flipper-f7-stock.zip", "flippercast")]:
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, \
-                 patch.object(bootstrap, 'urlopen', return_value=io.BytesIO(b'')) as get:
-                bootstrap.fetch(name, hashlib.sha256(b'').hexdigest(), Path(tmp))
-                expected = f"https://github.com/gl0wa/{repo}/releases/download/{bootstrap.RELEASES[repo]}/{name}"
-                get.assert_called_once_with(expected, timeout=60)
-
-    def test_valid_asset(self):
+    def test_removed_option_fails_before_download(self):
         with tempfile.TemporaryDirectory() as tmp:
-            data = b'demo'
-            with patch.object(bootstrap, 'urlopen', return_value=io.BytesIO(data)):
-                bootstrap.fetch('demo.zip', hashlib.sha256(data).hexdigest(), Path(tmp))
-            self.assertEqual((Path(tmp) / 'demo.zip').read_bytes(), data)
+            out = Path(tmp) / 'kit'
+            with patch('sys.argv', ['bootstrap.py', '--with-android', '--output', str(out)]), \
+                 patch.object(bootstrap, 'urlopen') as get, patch('sys.stderr', io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as exc:
+                    bootstrap.main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn('--with-android', err.getvalue())
+                get.assert_not_called()
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_fetch_rejects_apk_before_download(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bootstrap, 'urlopen') as get:
+            with self.assertRaisesRegex(ValueError, 'Invalid release asset'):
+                bootstrap.fetch('flippercast-tv-debug.apk', 'a' * 64, Path(tmp))
+            get.assert_not_called()
+
+    def test_core_release_downloads(self):
+        data = b'demo'
+        for name in ('esp-flipper-s2.zip', 'flipper-f7-stock.zip'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(bootstrap, 'urlopen', return_value=io.BytesIO(data)) as get:
+                bootstrap.fetch(name, hashlib.sha256(data).hexdigest(), Path(tmp))
+                expected = f"https://github.com/gl0wa/flippercast/releases/download/{bootstrap.RELEASE}/{name}"
+                get.assert_called_once_with(expected, timeout=60)
+                self.assertEqual((Path(tmp) / name).read_bytes(), data)

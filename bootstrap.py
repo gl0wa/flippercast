@@ -1,4 +1,4 @@
-"""Fetch the pinned development kit without touching attached hardware."""
+"""Fetch the pinned Chromecast development kit without touching attached hardware."""
 import argparse
 import hashlib
 import re
@@ -8,15 +8,14 @@ from urllib.request import urlopen
 
 
 MAX_DOWNLOAD = 64 * 1024 * 1024
-RELEASES = {
-    "flippercast": "v0.1.0-dev.6",
-    "flippercast-receiver": "v0.1.0-dev.5",
-}
+RELEASE = "v0.1.0-dev.6"
+ASSET = re.compile(r"(?:esp-[a-z0-9-]+|flipper-f7-(?:stock|mntm-011))[.]zip")
 
 
 def fetch(name, digest, directory):
-    repo = "flippercast-receiver" if name.endswith(".apk") else "flippercast"
-    url = f"https://github.com/gl0wa/{repo}/releases/download/{RELEASES[repo]}/{name}"
+    if not ASSET.fullmatch(name):
+        raise ValueError(f"Invalid release asset: {name}")
+    url = f"https://github.com/gl0wa/flippercast/releases/download/{RELEASE}/{name}"
     checksum = hashlib.sha256()
     remaining = MAX_DOWNLOAD
     with urlopen(url, timeout=60) as response, (directory / name).open("xb") as target:
@@ -34,10 +33,10 @@ def fetch(name, digest, directory):
 def read_lock(lock):
     hashes = {}
     for number, line in enumerate(lock.read_text(encoding="ascii").splitlines(), 1):
-        match = re.fullmatch(r"([0-9a-f]{64})  (esp-[a-z0-9-]+[.]zip|flipper-f7-(?:stock|mntm-011)[.]zip|flippercast-tv-debug[.]apk)", line)
-        if not match or match[2] in hashes:
+        digest, _, name = line.partition("  ")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not ASSET.fullmatch(name) or name in hashes:
             raise ValueError(f"Invalid or duplicate release asset on line {number}")
-        hashes[match[2]] = match[1]
+        hashes[name] = digest
     return hashes
 
 
@@ -47,7 +46,6 @@ def main():
     parser.add_argument("--board", choices=[n[4:-4] for n in hashes if n.startswith("esp-")], default="flipper-s2")
     parser.add_argument("--firmware", choices=["stock", "mntm-011"], default="stock")
     parser.add_argument("--output", type=Path, default=Path("flippercast-kit"))
-    parser.add_argument("--with-android", action="store_true", help="Also download the optional offline Android TV app")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new output directory")
@@ -55,8 +53,6 @@ def main():
         stage = Path(tmp) / "kit"
         stage.mkdir()
         names = [f"esp-{args.board}.zip", f"flipper-f7-{args.firmware}.zip"]
-        if args.with_android:
-            names.append("flippercast-tv-debug.apk")
         for name in names:
             fetch(name, hashes[name], stage)
         stage.rename(args.output)
