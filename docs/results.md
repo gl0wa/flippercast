@@ -16,6 +16,27 @@ A pass covers the named path only. The physical board, emulator and desktop rece
 | Phone | Chrome 448 × 998, real companion with Java receiver on desktop | Import, authoring, consent and SD readback passed. No physical Pixel or camera test |
 | Controllers | Built-in buttons tested. Browser and JVM simulations | External BLE, gamepad bonding, actual P2, TV remote events and reconnect unverified |
 
+## Chromecast identity in kit 8
+
+[ESP profiles](https://github.com/gl0wa/flippercast/actions/runs/53300432547)
+and [Flipper apps](https://github.com/gl0wa/flippercast/actions/runs/53300432485)
+were built from 6ebb611. All eleven downloaded release archives passed the
+manifest, digest and provenance checks.
+
+* A host build of the [pinned verifier](https://github.com/gl0wa/esp32-cast/tree/080520c085eeb90cc49c8bfb9bf0ec4c0534ce5f)
+  processed two fresh DeviceAuth replies each from a physical Google TV
+  Streamer and Chromecast Ultra. Each signature matched the live TLS
+  certificate and nonce. A different nonce was rejected. The signing key
+  digest matched the independent Python verification on both receivers.
+* The sender tests generate two independent TLS leaves and two signing keys.
+  They check correct key continuity, wrong signatures, replay and malformed
+  envelopes. The bridge tests cover the old settings record, two remembered
+  devices, rejection of changed IDs and keys, failed saves, restart and
+  explicit trust reset. Run `tests/device-auth.sh` in the sender and
+  `esp/tests/run.sh flipper-s2` in this checkout after the PlatformIO build.
+* These tests exercise renewal using generated certificates. They do not
+  establish that a natural renewal occurred during the hardware test.
+
 ## Chromecast-only kit 7
 
 The [Flipper build](https://github.com/gl0wa/flippercast/actions/runs/53296488535)
@@ -89,7 +110,7 @@ passed the 78 web tests. The hosted frame, channel and TV scripts matched the pu
 * Across the dev.5 and dev.6 tests, all 21 bundled cards opened from Discover, including Dice and 16 Workshop apps. Opening a view does not test every action. A pinned card returned on a new Cast session and after replacing the launcher. Up to 64 bundled digests can be pinned on the Flipper. A changed package digest needs a new pin. Imported apps relying on receiver storage can disappear on eviction or when storage is unavailable.
 * After explicit session consent, the player indexed three generated MP3s in a subdirectory and filtered by a letter. A one-minute silent 24 kbit/s stream advanced. On dev.6 the player paused at 20 seconds, resumed and advanced to 35 seconds after a ten-second seek. This does not verify audible output, sustained high bitrate, Unicode search or SD removal during playback.
 * Wi-Fi sampling returned aggregate data during Cast. An earlier Sub-GHz approval stopped responding and required a normal Flipper reboot. The cause was not isolated. The new approval screen polls UART while it waits. After a delayed confirmation, the Ultra displayed a fresh 433.92 MHz RSSI value and remote navigation continued. This was receive-only.
-* Hybrid requires WAN for the receiver startup and a development registration on the selected TV. The bridge pins one TV certificate at a time. Recheck the intended device and renew the pin after certificate rotation. Do not disable TLS verification.
+* Hybrid requires WAN for the receiver startup and a development registration on the selected TV. Those older bridge builds pinned one TV certificate and required manual renewal. Do not disable TLS verification.
 
 ## Development kit 3
 

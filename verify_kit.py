@@ -12,8 +12,8 @@ import bootstrap
 from installer import flash
 
 ROOT = Path(__file__).resolve().parent
-FAP_BUILD = "8326b15815f4070936f14d1cd22f78644433618f"
-CORE_BUILD = "8326b15815f4070936f14d1cd22f78644433618f"
+FAP_BUILD = "6ebb6118f2c48110c407ab070f1db8a0e966fdad"
+CORE_BUILD = "6ebb6118f2c48110c407ab070f1db8a0e966fdad"
 APIS = {"stock": (88, 2), "mntm-011": (86, 0)}
 BUNDLES = {f"esp-{p}.zip" for p in flash.TARGETS} | {f"flipper-f7-{f}.zip" for f in APIS}
 FAPS = {"flippercast.fap": "FlipperCast", "show_on_tv.fap": "Show on TV"}
