@@ -16,6 +16,40 @@ A pass covers the named path only. The physical board, emulator and desktop rece
 | Phone | Chrome 448 × 998, real companion with Java receiver on desktop | Import, authoring, consent and SD readback passed. No physical Pixel or camera test |
 | Controllers | Built-in buttons tested. Browser and JVM simulations | External BLE, gamepad bonding, actual P2, TV remote events and reconnect unverified |
 
+## Chromecast usability pass after kit 6
+
+The [launcher build](https://github.com/gl0wa/flippercast/actions/runs/53230121358)
+at dd4f1a5 was installed on Momentum 011 with checksum verification and SD readback.
+The S2 kept its kit 6 firmware. The [Cast receiver](https://github.com/gl0wa/flippercast-receiver/actions/runs/53230440979)
+at c027d05 and [Workshop previews](https://github.com/gl0wa/flippercast-apps/actions/runs/53230516007)
+at d3c26b6 matched the deployed scripts and styles. The kit 6 download still contains its original launcher.
+
+### Repeat the check
+
+Use a registered Chromecast and a bridge configured for that TV. On the Flipper,
+choose **Connect to TV**, press **OK** to search and select the intended TV.
+Check the name before confirming any request to replace another session.
+Use the Flipper arrows, OK and Back. Hold Back to return to the launcher menu.
+
+* In **Discover**, press Right through all cards. The position counter should follow the highlighted card. At the end, press Back and then Down to return to the same card.
+* Open **Glow Grid**. Press OK, Right, Right, OK. The first circuit should light up. Press Back for details and Back again for the catalogue.
+* Open **Controller Hub** and start **Star Chase**. Move right four squares to collect the first star. Back should return to the hub.
+* Open **SD MP3 Player** and select **Browse SD**. Approve on the Flipper only with files you intend to share. From a track, press Left to reach the search keyboard. Select a letter in a known title. Check that Back clears the search and that the queue can be edited without starting playback.
+* Request a Wi-Fi reading and a separate receive-only Sub-GHz reading where allowed. Confirm the latter on the Flipper. Check the reading age and the retry prompt after a missed reply.
+* Return to app details and choose **Pin to Flipper**. Confirm and stop the session from the Flipper menu. Restart Cast and check **Installed** for the same package.
+
+### Evidence
+
+The local receiver gate passed 131 tests including one or more exercised actions for each bundled app. The directional traversal ran at 1280 × 720, 1920 × 1080 and 1024 × 768. The browser also ran all 16 live Workshop previews, imported the catalogue with its QR image and compared all 16 package bodies to the TV snapshot. Mobile layouts used simulated viewports.
+
+On a physical Chromecast Ultra, Flipper CLI button events travelled through the installed launcher and S2. HDMI checks covered all 21 apps across two sessions. Each of the 16 Workshop activities showed a changed state after input, including a solved first circuit and a completed first crate puzzle. Star Chase registered the first solo point. Dice rolled again after clearing its history. Both signal apps returned readings, with Flipper approval for Sub-GHz. A previous SD pin returned on launch. After approval the player found three generated files, filtered by title, queued a silent file, paused at 11 seconds, resumed and advanced to 26 seconds after a ten-second seek. Clearing the filter kept the queue.
+
+The first traversal was interrupted after 13 Workshop activities. The launcher had exited and the TV returned to the catalogue. The cause was not isolated. The final three activities passed on a new launch. This run does not establish uninterrupted operation, audible sound quality, native TV remote input or Bluetooth pairing. No TV app installation was required.
+
+The Ultra clipped the bottom outline of the final card. The [follow-up deployment](https://github.com/gl0wa/flippercast-receiver/actions/runs/53232143136) at 7703a66 draws the outline inside the card. Checks now simulate a grid ending flush with the last card. Deployment verification also caught an intermittent assumption in the Star Chase test. It now covers both an empty join square and one occupied by the next star.
+
+On that deployment all 21 views opened in order in one Cast session. Two titles needed visual confirmation when text recognition was inconclusive. Back from Gate Garden to details, back to Discover and a trip to the tabs and down restored card 21 with the full orange outline visible. The earlier launcher exit did not recur in this navigation pass.
+
 ## Chromecast kit 6
 
 The [dev.6 downloads](https://github.com/gl0wa/flippercast/releases/tag/v0.1.0-dev.6) use the
