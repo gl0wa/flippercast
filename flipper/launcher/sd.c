@@ -114,19 +114,6 @@ static bool approve(FcSD* sd, bool install) {
            fc_confirm(sd->dialogs, "Permissions", p->permissions, install ? "Install" : "Send");
 }
 
-FcSdResult fc_install_offer(FcSD* sd, const FcInbox* inbox) {
-    size_t size = inbox->size;
-    if(size + 512 > memmgr_heap_get_max_free_block() || size + 6000 > memmgr_get_free_heap())
-        return FcFailedResult;
-    char* scratch = malloc(size + 1);
-    bool valid = fc_verify_offer(inbox, &sd->package, scratch, size + 1);
-    free(scratch);
-    if(!valid) return FcFailedResult;
-    bool approved = approve(sd, true);
-    bool valid_time = furi_get_tick() - inbox->offered < furi_ms_to_ticks(120000);
-    return fc_publish_offer(sd->storage, inbox, &sd->package, approved, valid_time);
-}
-
 static bool select_package(FcSD* sd, FuriString* path, bool install) {
     bool released = false;
     if(!inspect(sd, path, install, &released))
@@ -147,12 +134,12 @@ static bool select_package(FcSD* sd, FuriString* path, bool install) {
             return false;
         }
         if(choice != DialogMessageButtonCenter) return false;
-        if((!p->local && !strcmp(sd->mode, "local")) || (!p->hybrid && !strcmp(sd->mode, "hybrid")))
-            return fail(sd, "Incompatible TV mode");
-    } else if(!fc_confirm(sd->dialogs, released ? "Release verified" : "Raw sideload",
-                          released ? "Checksum matches.\nTrust the source?"
-                                   : "No release checksum.\nTrust this SD file?",
-                          "Review"))
+    }
+    if(!p->hybrid) return fail(sd, "Cast not supported");
+    if(install && !fc_confirm(sd->dialogs, released ? "Release verified" : "Raw sideload",
+                              released ? "Checksum matches.\nTrust the source?"
+                                       : "No release checksum.\nTrust this SD file?",
+                              "Review"))
         return false;
     if(!approve(sd, install)) return false;
     return install ? install_file(sd, dest) : true;

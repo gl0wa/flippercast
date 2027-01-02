@@ -1,5 +1,5 @@
 #pragma once
-#include "inbox.h"
+#include "package.h"
 #include <storage/storage.h>
 
 #define FC_ROOT "/ext/apps_data/flippercast"
@@ -15,5 +15,3 @@ bool fc_store_bytes(Storage* storage, const uint8_t* bytes, const char* dest, si
                     const char* expected);
 
 bool fc_library(Storage* storage);
-FcSdResult fc_publish_offer(Storage* storage, const FcInbox* inbox, const FcPackage* pkg,
-                            bool approved, bool current);

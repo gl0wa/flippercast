@@ -28,11 +28,17 @@ static const char* show(FcClient* client) {
         const FcNode* root = event->nodes + 1;
         const char* type = fc_str(fc_get(event, root, "type"));
         if(!strcmp(type, "error")) break;
-        if(!tx.size && !strcmp(type, "status")) {
+        if(!strcmp(type, "status")) {
+            if(strcmp(fc_str(fc_get(event, root, "mode")), "hybrid") ||
+               fc_get(event, root, "wifi")->kind != 't')
+                break;
+            if(tx.size) {
+                if(fc_get(event, root, "playing")->kind != 't') break;
+                continue;
+            }
             if(fc_get(event, root, "playing")->kind == 't') {
                 if(!fc_start(&tx, client, furi_get_tick(), sizeof demo - 1, hash)) break;
             } else if(!launching) {
-                if(strcmp(fc_str(fc_get(event, root, "mode")), "hybrid")) break;
                 // Never replace another session from this example.
                 launching = fc_launch(client, -1, false);
             }

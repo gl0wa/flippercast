@@ -12,6 +12,7 @@ Python 3, venv, a C compiler, curl and shasum installed, run these commands.
 
 ```sh
 flipper/test.sh
+flipper/test-music.sh
 flipper/build.sh stock
 flipper/build.sh mntm-011
 ```
@@ -27,7 +28,9 @@ Only the FAPs are needed on the device. Neither build flashes hardware.
 
 ## Chromecast with one launcher
 
-Use the Hybrid setting with the matching bridge firmware and a registered Cast receiver. No TV app installation or Android pairing is needed. Open **Connect to TV** and choose your TV. Stay in **TV remote**.
+Use a Chromecast or TV with Google Cast, the matching ESP bridge firmware
+and a registered Cast Web Receiver. Nothing needs to be installed on the TV.
+Open **Connect to TV**, choose your TV and stay in **TV remote**.
 
 * On Discover press OK on an app. Press Back for its details and **Pin to Flipper**. The SD stores up to 64 package digests. On the next connection the TV checks each matching bundled package before restoring it to Installed. Pins grant no hardware access.
 * Open **SD MP3 Player → Browse SD**. Hold OK on the Flipper to share MP3 titles and enable playback on this TV for this connection. Back or a 30-second timeout declines until reconnection. Only approve on a trusted LAN.
@@ -42,31 +45,32 @@ and common ground. Follow the specific board power and wiring guide.
 The client suspends expansion detection while running and restores it on exit.
 
 * Start with **Connect to TV**. Press OK to check the ESP board, then
-  follow the prompts for your TV mode. The filled dot means recent serial
-  activity. **Diagnostics** shows the board, Wi-Fi and TV status. If the
+  follow the prompts for Cast. The filled dot means the bridge sent a
+  recent status update. **Diagnostics** shows the board, Wi-Fi and TV status. If the
   board stops replying, check its power and GPIO connection. If Wi-Fi is
   offline, check the board's network setup. Press OK to check again.
 * Use Up and Down to scroll, OK to select and Back to leave a screen.
   The bar on the right shows where you are in longer lists. If no TVs appear,
   check that both devices are on the same network and press OK to retry.
-* **Switch TV mode** restarts an idle provisioned hybrid bridge in local mode.
-  Only explicit confirmation can switch it back. A local-only board needs USB
-  setup for hybrid. Keep the receiver pairing panel open. Choose **Find local TVs**,
-  match its address, enter the six digits and compare tickets. Discovery requires
-  a receiver with DNS-SD. For the dev.2 APK or networks blocking multicast,
-  provision a numeric IPv4 address and use **Pair local TV**.
-* **Pair local TV** takes the six digits displayed on Android TV. Use Up
-  and Down to change a digit and Left and Right to move. Press OK once.
-  Compare the six-character ticket with the TV. Only if they match, use
-  **the TV’s own remote** to accept. Back leaves the screen without approving.
-  The launcher waits 20 seconds for a ticket and 60 seconds for confirmation.
-  On timeout, press OK to enter the current TV code again.
-  **Find Cast TVs** lists up to eight hybrid targets. Select with OK.
-  Replacing a running session requires separate confirmation within 5.5 seconds.
+* **Find Cast TVs** lists up to eight targets. Choose one with OK. If the TV
+  is in use, check the TV name and press OK again before the 5.5-second
+  countdown ends to replace its current app. Back cancels. If time runs
+  out, select the TV again. The launcher never confirms automatically.
+* **TV certificate** means the bridge could not verify the Cast certificate.
+  Verify the TV identity and its current certificate fingerprint independently
+  before updating the saved pin through [ESP USB setup](../esp/README.md#usb-setup).
+  **Cast connect failed** is a general connection error. Check that the TV
+  is awake and on the same network, then retry. Older bridge firmware can
+  also report certificate problems this way.
+* **Upgrading a bridge**. Current firmware reuses a saved, valid Cast profile.
+  On older firmware, **Connect to TV** may first ask you to stop an old
+  session. **Restore Cast** asks before restarting with saved Cast settings.
+  If **Cast setup** appears, connect the ESP to your computer and run
+  [USB setup](../esp/README.md#usb-setup). There is no switch away from Cast.
 * Once connected, **TV remote** replaces **Connect to TV**. Arrows move
   and OK selects. Tap Back to go back on TV. Hold Back for the Flipper menu.
   If the connection drops, follow the prompts to reconnect.
-  The remote displays the TV screen and focus index when available. For a
+  The remote names the current TV screen when available. For a
   pending TV request, hold OK within 15 seconds to review. Only the Flipper
   user can choose an SD file or approve a controller or Sub-GHz action.
   **Stop session** asks for confirmation before contacting the bridge.
@@ -75,6 +79,7 @@ The client suspends expansion detection while running and restores it on exit.
   size, SHA-256 and manifest equality. A checksum does not authenticate the
   publisher. Choosing the raw package instead requires an explicit sideload
   warning. Review the ID, claimed source, version and permissions.
+  Packages must support Cast (the SDK calls it `hybrid`).
 * **Installed apps** revalidates the package and checksum. OK reviews and
   sends it to the active TV, Left offers removal. Approve on TV when asked.
   The launcher stages installs at `/ext/apps_data/flippercast/install.tmp` and
@@ -91,11 +96,9 @@ The client suspends expansion detection while running and restores it on exit.
   No filename or directory listing is transmitted. Tags embedded inside the
   audio travel with the file. With a matching bridge, the TV can request
   any byte range while the launcher keeps this file open, including after
-  reaching EOF. The display shows the SD read position. OK asks the TV to
-  toggle playback. Back closes the file and cancels access. After 55 seconds
-  of HTTP inactivity, select the file again. The [S2 transport test](../docs/results.md#silent-sd-transport)
-  covered byte seeking and throughput with a desktop client. Physical TV
-  playback and buffering remain unverified.
+  reaching EOF. During playback the remote still controls the TV. Hold Back
+  to open the Flipper menu and choose **Stop MP3** to close the file and
+  cancel access. If the audio URL expires, select the file again.
 * **Controller hub** uses the Flipper as P1 and the bridge BLE host as P2.
   OK opens a 30-second pairing window, Left cancels, Right asks to forget.
   Up tests P1. Down shows both P2 sticks and four live button indicators. The ESP32-S2 has no BLE host.
@@ -107,54 +110,21 @@ The client suspends expansion detection while running and restores it on exit.
   in dBm to TV. The last three readings stay in RAM. No packet decoding,
   payload capture, raw signal transfer or RF transmission is performed.
 
-## Receive from phone on local Android TV
-
-1. Pair the phone and ESP bridge separately with the same local Android TV.
-   Keep the TV app open. Use a trusted isolated LAN. Android serves the
-   companion over plain HTTP.
-2. Offer one SDK package from the phone. The TV keeps the original UTF-8 bytes
-   in memory for up to 120 seconds. A **Phone offer** heading on the Flipper
-   indicates a pending transfer. There is no automatic download or dialog.
-3. From **TV remote** hold Back to return to the menu. Choose **Receive from
-   phone** (Up once from the first item). Check the size and SHA-256 prefix.
-   Left rejects the offer. Back leaves it pending. Press OK to request the
-   bytes in RAM, or Back during transfer to cancel.
-4. The launcher checks the exact digest, local compatibility, schema and
-   permissions. Review the name, ID, claimed source, version and permissions.
-   Press **Install** to write to SD. Back during review rejects without writing.
-   The digest identifies the offered bytes. It cannot establish the publisher.
-5. The phone receives the result through its paired session. Open **Installed
-   apps** to send the package to the TV separately. An SD install never
-   launches the package. Duplicate files stay untouched.
-
-The [UART protocol](../esp/PROTOCOL.md) uses `sd_offer` for the size and
-digest, `sd_get` for each requested offset and `sd_data` for up to 240 bytes
-in padded base64. Only the original digest and an `sd_result` status of
-`installed`, `rejected` or `failed` return to the sender. A dropped result
-can leave the phone reporting failure after a successful install. Check the
-Flipper library before retrying. No remote file paths or SD listings are used.
-
-Each chunk must arrive within ten seconds. An invalid offset, unavailable
-heap, hash mismatch, incompatible package, expired transfer or failed SD
-write stops the operation. Allow space for two copies in RAM during validation.
-A new offer may be needed after a disconnect. The host tests exercise a
-16 KiB package, invalid base64, out-of-order data, corruption, rejection,
-expiry, short writes and interrupted installs.
-
 ## Native integration
 
 Copy [client](client/) and [vendor](vendor/), preserving their relative
 paths. Include `client/*.c` and `vendor/sha256.c` in your FAP manifest.
 [Show on TV](example/show.c) is a separate application using the same API.
-Open once with `fc_open()`, check for NULL, call `fc_launch(c, -1, false)`
-or `fc_input(c, FcOk)`, poll `fc_poll(c)` in the app thread, then
-`fc_close(c)`. Poll results borrow storage until the next poll. No callback
+Open once with `fc_open()`, check for NULL and request `FcStatus`. Poll
+`fc_poll(c)` in the app thread. Check for Wi-Fi and `mode: hybrid` before
+calling `fc_launch(c, -1, false)` or, while playing, `fc_input(c, FcOk)`.
+Finish with `fc_close(c)`. Poll results borrow storage until the next poll. No callback
 executes application code in the UART interrupt. Sending a command does not
 imply success. Wait for status or an error. Never auto-confirm replacement.
 
 **Show on TV** asks before sending the built-in Two Dice package, which has
 no requested permissions. Start a session in FlipperCast first, or allow the
-example to launch a previously selected idle hybrid TV. It uses
+example to launch a previously selected idle Cast TV. It uses
 `fc_start` and `fc_ack` with a read callback over immutable package bytes.
 The launcher uses the same helpers for an installed package. Each ACK must
 match the exact next offset. After the final ACK, wait for the bridge's
@@ -166,7 +136,7 @@ For seekable audio use `fc_start_audio` and handle `audio_get` with
 to older bridges. Reset your watchdog on `audio_alive`. Close the file on `audio_closed`, abort, timeout or error.
 
 The [UART contract](../esp/PROTOCOL.md) covers begin/chunk/end, the
-generic selected track, local pairing and Sub-GHz samples. The Flipper
+generic selected track and Sub-GHz samples. The Flipper
 accepts TV `request.action` values `pair`, `cancel` and `forget` for player 2,
 `scan` for band `subghz`, `player` with command `list`, and `package`.
 Each offers a local review. A request never supplies an SD path. No
@@ -178,6 +148,7 @@ v1.0.0, runtime and SDK ^1.0.0, boards ["any"], printable ASCII metadata,
 up to 127 JSON nodes, six nesting levels and 16 KiB per document subject
 to available heap. It accepts literal UTF-8 on UART but no Unicode escapes.
 It rejects duplicate keys, unknown fields, scripts, URLs as entry points,
-unexpected permissions, incompatible known modes and unsafe release paths.
+unexpected permissions and unsafe release paths. The launcher checks
+Cast compatibility before installing or sending a package.
 Full catalogue ingestion and native BLE central mode
 are outside this launcher build. SHA-256 attribution is in [vendor](vendor/).

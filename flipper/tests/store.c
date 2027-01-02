@@ -1,4 +1,4 @@
-#include "../launcher/store.h"
+#include "../legacy/inbox.h"
 #include "../example/demo.h"
 #include <core/memmgr_heap.h>
 #include <assert.h>
