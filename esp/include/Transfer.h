@@ -11,7 +11,7 @@ class Transfer {
   std::unique_ptr<char[]> package;
   char expected[65]{};
   size_t total = 0, offset = 0, pending = 0;
-  bool pull = false;
+  bool pull = false, discardGrant = false;
   bool audio = false, remote = false, waiting = false, ending = false;
   uint32_t last = 0;
   MediaServer media;
@@ -175,7 +175,20 @@ class Transfer {
     if (report) emit(R"({"v":1,"type":"error","code":"transfer","message":"Transfer failed"})");
   }
 
+  // Stop issuing grants before the play/close request reaches the UART.
+  // The previous grant's reply may already be on the wire ahead of abort
+  // or begin. Never append those bytes to the replacement stream.
+  void stopAudio() {
+    if (!audio || (!total && !media.ring.total)) return;
+    discardGrant = pull && pending;
+    cancel(false);
+  }
+
   void request(JsonObjectConst doc, bool local, IPAddress peer) {
+    if (discardGrant) {
+      discardGrant = false;
+      if (doc["type"] == "chunk") return;
+    }
     last = millis();
     if (doc["type"] == "abort") return cancel(false);
     if (doc["type"] == "begin") {

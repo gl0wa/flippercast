@@ -20,9 +20,21 @@ struct String : std::string {
 struct IPAddress {
   int id;
   bool operator!=(IPAddress other) const { return id != other.id; }
-  String toString() const { return "192.0.2.1"; }
+  String toString() const { return "192.168.10.2"; }
 };
-struct Radio { IPAddress localIP() { return {1}; } };
+struct Radio {
+  IPAddress localIP() { return {1}; }
+  bool isConnected() const { return true; }
+  void scanDelete() {}
+  int scanComplete() { return 0; }
+  int channel(int) { return 0; }
+  int RSSI(int) { return 0; }
+  void persistent(bool) {}
+  void mode(int) {}
+  void setSleep(bool) {}
+  void setAutoReconnect(bool) {}
+  void begin(const char *, const char *) {}
+};
 extern Radio WiFi;
 
 struct Socket {

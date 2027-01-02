@@ -77,6 +77,7 @@ all settings. The marker detects mistakes, it cannot authenticate malicious
 hardware. For local mode, press Enter at the address prompt to discover
 a compatible TV or specify its numeric address. Re-run for a different network.
 See [switching modes on the Flipper](PROTOCOL.md#local-android-tv). NVS is readable by someone
-with physical access. Keep USB output private because Cast diagnostics
-can include session information. Pair on the TV as described in the
+with physical access. The PlatformIO build silences
+the Cast sender’s session logs. The ESP sends discovery names, TV requests
+and transfer events only over the Flipper UART. Pair on the TV as described in the
 [protocol](PROTOCOL.md).

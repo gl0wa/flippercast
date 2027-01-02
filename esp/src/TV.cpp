@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "Session.h"
 #include <ESP32Cast.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
@@ -51,6 +52,11 @@ IPAddress target() { return address; }
 bool playing() {
   if (!network || !WiFi.isConnected()) return false;
   return settings.local() ? local.playing() : cast.hasStatus() && cast.playing() && !cast.busy();
+}
+
+uint32_t connectedSession() {
+  static Session session;
+  return session.observe(playing(), cast.sessionId(), cast.transportId());
 }
 
 bool send(const char *line) {

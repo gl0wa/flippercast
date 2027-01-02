@@ -16,6 +16,7 @@ Radio WiFi;
 uint32_t now;
 static std::string toEsp, toFlipper, path;
 static FcTransfer file;
+static bool local;
 static Socket &http = socketStub();
 static uint32_t position, bytesRead;
 static constexpr uint32_t length = 400123;
@@ -50,7 +51,7 @@ static Transfer bridge([](const char *line) {
   StaticJsonDocument<384> doc;
   assert(!deserializeJson(doc, line) && doc.size() == 3 && doc["type"] == "media");
   std::string url = doc["url"].as<const char *>();
-  std::string host = "http://192.0.2.1:8788";
+  std::string host = "http://192.168.10.2:8788";
   assert(url.find(host + "/media/") == 0);
   path = url.substr(host.size());
   assert(path.size() == 39 && fc::hex(path.c_str() + 7, 32));
@@ -64,7 +65,7 @@ static void deliver() {
     StaticJsonDocument<768> doc;
     assert(!seen && fc::parse(doc, line));
     seen = true;
-    bridge.request(doc.as<JsonObjectConst>(), true, {2});
+    bridge.request(doc.as<JsonObjectConst>(), local, {2});
   });
   assert(seen);
   toEsp.clear();
@@ -119,7 +120,9 @@ static void range(const std::string &value, uint32_t first, uint32_t last) {
   assert(bytesRead - before == last - first + 1); // No scanning or over-read.
 }
 
-int main() {
+int main(int argc, char **argv) {
+  local = argc == 1;
+  assert(local || (argc == 2 && !strcmp(argv[1], "hybrid")));
   begin();
   http.connect(get() + "\r\n", {3});
   bridge.poll(true);
