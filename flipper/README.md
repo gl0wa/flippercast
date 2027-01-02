@@ -56,9 +56,9 @@ The client suspends expansion detection while running and restores it on exit.
   is in use, check the TV name and press OK again before the 5.5-second
   countdown ends to replace its current app. Back cancels. If time runs
   out, select the TV again. The launcher never confirms automatically.
-* **TV certificate** means the bridge could not verify the Cast certificate.
-  Verify the TV identity and its current certificate fingerprint independently
-  before updating the saved pin through [ESP USB setup](../esp/README.md#usb-setup).
+* **TV not verified** means the bridge could not confirm the receiver identity.
+  Check the selected TV and retry. A remembered TV can renew its TLS certificate
+  without a USB update. A new or reset TV needs [USB setup](../esp/README.md#usb-setup).
   **Cast connect failed** is a general connection error. Check that the TV
   is awake and on the same network, then retry. Older bridge firmware can
   also report certificate problems this way.

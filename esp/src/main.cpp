@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "Trust.h"
 #include <Preferences.h>
 #include <esp_wifi.h>
 #include "Transfer.h"
@@ -16,10 +17,16 @@ HardwareSerial &uart = Serial0;
 #else
 HardwareSerial &uart = Serial1;
 #endif
-Settings settings{};
+static Profile profile{};
+const Settings &settings = profile.setup;
 bool configured = false;
 static Lines usbLines, uartLines;
 static Preferences store;
+
+bool verifyTV(const char *id, const uint8_t *leaf, const uint8_t *key) {
+  return profile.accept(store, id, leaf, key);
+}
+
 static void flipperOnly(const char *line);
 static Transfer transfer(flipperOnly, send);
 static uint32_t session;
@@ -109,12 +116,13 @@ static void publishStatus(bool notifyTV) {
     if (session) transfer.poll(false);
     session = next;
   }
-  StaticJsonDocument<JSON_OBJECT_SIZE(15)> doc;
+  StaticJsonDocument<JSON_OBJECT_SIZE(16)> doc;
   doc["v"] = 1;
   doc["type"] = "status";
   doc["bridge"] = "flippercast";
   doc["wifi"] = lastNetwork = WiFi.isConnected();
   doc["configured"] = configured;
+  doc["trustedTVs"] = int(bool(profile.tv[0].id[0])) + int(bool(profile.tv[1].id[0]));
   doc["mode"] = configured ? "hybrid" : "setup";
   doc["cast"] = lastTV = tvState();
   doc["playing"] = session != 0;
@@ -202,7 +210,7 @@ static void pollPad() {
 }
 #endif
 
-static void saveAndRestart(const Settings &next) {
+static void saveAndRestart(const Profile &next) {
   if (store.putBytes("setup", &next, sizeof next) != sizeof next) return error("nvs");
   Serial.println(R"({"v":1,"type":"saved"})");
   Serial.flush();
@@ -230,7 +238,7 @@ static void handle(char *line, bool usb) {
     return;
   }
   if (type == "provision" && usb) {
-    Settings next{};
+    Profile next{};
     if (!next.read(obj)) return error("settings");
     return saveAndRestart(next);
   }
@@ -274,8 +282,7 @@ void begin() {
   Serial.begin(115200);
   uart.setRxBufferSize(2048);
   uart.begin(115200, SERIAL_8N1, FC_RX, FC_TX);
-  configured = store.begin("flippercast") && store.getBytesLength("setup") == sizeof settings &&
-      store.getBytes("setup", &settings, sizeof settings) == sizeof settings && settings.valid();
+  configured = store.begin("flippercast") && profile.load(store);
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
 #ifdef ATOMCAST_BLE

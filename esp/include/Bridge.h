@@ -3,7 +3,8 @@
 #include "Protocol.h"
 
 namespace fc {
-extern Settings settings;
+extern const Settings &settings;
+bool verifyTV(const char *id, const uint8_t *leaf, const uint8_t *key);
 extern bool configured;
 void output(const char *line);
 void event(const JsonDocument &doc, bool forward = false);

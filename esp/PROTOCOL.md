@@ -34,7 +34,8 @@ Stop only targets an owned session. Input keys are lowercase
 
 A failed Cast open reports `error.code` as `certificate` only for sender
 states `Pin failed`, `No cert` and `Pin required`. Check the device and
-[verify its current certificate](README.md#usb-setup) before changing a pin.
+[review enrollment](README.md#usb-setup) if verification keeps failing.
+A failed or missing device proof also returns `certificate`.
 All other open failures, including `TLS failed`, report `connect`.
 
 Pair opens a 30 s BLE HID gamepad window for P2 and interrupts automatic
@@ -77,8 +78,13 @@ Cast provisioning frames may omit `mode`. The bridge rejects `host`, other
 modes and retired commands (`local`, `mode`, `sd_get`, `sd_result`). It
 ignores receiver `sd_offer` events. Unconfigured bridges report `setup`.
 
-Use a verified leaf certificate SHA-256 (64 hex digits). On certificate
-rotation, independently verify the replacement and repeat USB setup.
+Use a verified TLS leaf SHA-256 (64 hex digits) for enrollment. An optional
+`secondSha256` accepts a distinct second TV. Re-provisioning clears previous
+enrollments. Status includes `trustedTVs` (0–2) without device identifiers.
+The first verified DeviceAuth signature and matching initial pin enroll
+each TV. Later handshakes require the saved device ID and signing key plus
+a signature over a fresh nonce and the live TLS certificate. The initial
+pin cannot override a changed key.
 The bridge never falls back from a pin to unauthenticated TLS. For isolated
 development only, an explicit boolean `unverified:true` in place of
 `sha256` disables peer authentication.

@@ -6,6 +6,8 @@ trap 'rm -rf "$out"' EXIT
 flags=(-std=c++14 -Wall -Wextra -Werror -Iinclude "-I.pio/libdeps/${1:-flipper-s2}/ArduinoJson/src")
 c++ "${flags[@]}" tests/hid-pad.cpp src/HidPad.cpp -o "$out/hid"
 c++ "${flags[@]}" tests/ble-pad.cpp -o "$out/ble-pad"
+c++ "${flags[@]}" tests/trust.cpp -o "$out/trust"
+"$out/trust"
 c++ "${flags[@]}" tests/protocol.cpp -o "$out/protocol"
 if [[ -d /opt/homebrew/opt/mbedtls@3 ]]; then
   flags+=(-I/opt/homebrew/opt/mbedtls@3/include -L/opt/homebrew/opt/mbedtls@3/lib)

@@ -237,9 +237,9 @@ static void redraw(App* a) {
         break;
     case Reconnect:
         if(a->issue == CertificateError) {
-            title = "TV certificate";
-            ROW(0, "Verify TV and pin");
-            ROW(1, "USB setup to update");
+            title = "TV not verified";
+            ROW(0, "Check selected TV");
+            ROW(1, "New TV? USB setup");
         } else if(a->issue == ReplacementExpired) {
             title = "Time ran out";
             ROW(0, "Select TV again.");
@@ -368,7 +368,7 @@ static void redraw(App* a) {
             a->wifi ? "on" : "off");
         ROW(2, "TV %.10s BLE %.8s", !strcmp(a->mode, "hybrid") ? a->cast : "-", a->ble);
         if(a->issue == CertificateError)
-            ROW(3, "Check TV pin / USB");
+            ROW(3, "TV not verified");
         else
             ROW(3, "%u KB free / OK poll", (unsigned)(memmgr_get_free_heap() / 1024));
         break;

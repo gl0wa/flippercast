@@ -476,7 +476,7 @@ static void cast_launch(void) {
     select_tv(&a);
     receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"certificate\"}");
     redraw(&a);
-    assert(strstr(a.screen.title, "certificate") && strstr(a.screen.row[1], "USB"));
+    assert(!strcmp(a.screen.title, "TV not verified") && strstr(a.screen.row[1], "USB"));
     connected(&a, 75);
     a.page = Remote;
     receive(&a, "{\"v\":1,\"type\":\"error\",\"code\":\"certificate\"}");
