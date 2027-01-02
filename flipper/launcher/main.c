@@ -104,6 +104,7 @@ typedef struct {
     int aps, peak, channel;
     uint32_t last_rx, last_query, launched, replace, pair, signal;
     bool paired_window;
+    bool reviewing_sample, sample_visible;
     FcRequest request;
     uint32_t requested;
     int rssi[3];
@@ -204,6 +205,7 @@ static TvAction connection(const App* a) {
 static void redraw(App* a) {
     Screen s = {.selected = -1, .online = a->events && !expired(a->last_rx, 10000)};
     a->prompt_visible = a->page == Remote && a->sharing == Asking;
+    a->sample_visible = a->page == Remote && a->reviewing_sample;
     a->offer_visible = a->page == Inbox && a->inbox.size && !a->inbox.bytes;
     const char* title = "FlipperCast";
     switch(a->reviewed ? Checking : a->page) {
@@ -269,6 +271,14 @@ static void redraw(App* a) {
         }
         break;
     case Remote:
+        if(a->sample_visible) {
+            title = "Receive only";
+            ROW(0, "433.92 MHz RSSI");
+            ROW(1, "Send once to TV?");
+            ROW(2, "OK to sample");
+            ROW(3, "Back to cancel");
+            break;
+        }
         if(a->prompt_visible) {
             title = "Share SD MP3s?";
             ROW(0, "Titles + playback");
@@ -503,6 +513,7 @@ static void end_session(App* a) {
     if(a->index) fc_music_free(a->index);
     a->index = NULL;
     a->sharing = Unasked;
+    a->sample_visible = a->reviewing_sample = false;
     a->prompt_visible = false;
     a->request = None;
     a->session = 0;
@@ -892,14 +903,14 @@ static void launch(App* a, bool confirm) {
     fc_launch(a->client, a->choice, confirm);
 }
 
-static void sample(App* a) {
+static void sample(App* a, bool confirmed) {
     const uint32_t frequency = 433920000;
     if(!furi_hal_region_is_frequency_allowed(frequency) ||
        !furi_hal_subghz_is_frequency_valid(frequency)) {
         message(a, "Region unavailable");
         return;
     }
-    if(!fc_confirm(a->sd.dialogs, "Receive only",
+    if(!confirmed && !fc_confirm(a->sd.dialogs, "Receive only",
                    a->playing ? "433.92 MHz RSSI\nSend one value to TV?"
                               : "433.92 MHz RSSI\nLocal display only?",
                    "Sample"))
@@ -957,6 +968,16 @@ static bool keypress(App* a, InputEvent e) {
         a->page = Guide;
         return true;
     }
+    // Keep polling UART during review. A blocking system dialog can outlive
+    // both the TV request and the session in which it was authorized.
+    if(a->page == Remote && a->reviewing_sample) {
+        if(k == InputKeyBack || (k == InputKeyOk && e.type == InputTypeShort && a->sample_visible)) {
+            a->reviewing_sample = a->sample_visible = false;
+            a->request = None;
+            if(k == InputKeyOk && !expired(a->requested, 15000)) sample(a, true);
+        }
+        return true;
+    }
     if(a->page == Remote && a->sharing == Asking) {
         if(k == InputKeyBack) {
             answer_share(a, false);
@@ -970,10 +991,12 @@ static bool keypress(App* a, InputEvent e) {
     if(k == InputKeyOk && e.type == InputTypeLong) {
         if(a->page == Remote && a->playing && a->request && !expired(a->requested, 15000)) {
             FcRequest r = a->request;
+            if(r == Sample) {
+                a->reviewing_sample = true;
+                return true;
+            }
             a->request = None;
-            if(r == Sample)
-                sample(a);
-            else if(r == Music)
+            if(r == Music)
                 browse(a, FcMusic);
             else if(r == ChooseApp)
                 browse(a, FcInstalled);
@@ -1080,7 +1103,7 @@ static bool keypress(App* a, InputEvent e) {
         }
         break;
     case Rssi:
-        if(k == InputKeyOk) sample(a);
+        if(k == InputKeyOk) sample(a, false);
         break;
     case Hub:
         if(k == InputKeyOk)
@@ -1121,7 +1144,10 @@ static void tick(App* a) {
     }
     if(a->inbox.bytes && expired(a->inbox.requested, 10000))
         inbox_finish(a, FcFailedResult, "Download timed out");
-    if(a->request && (a->page != Remote || expired(a->requested, 15000))) a->request = None;
+    if(a->request && (a->page != Remote || expired(a->requested, 15000))) {
+        a->request = None;
+        a->reviewing_sample = a->sample_visible = false;
+    }
     if(a->paired_window && expired(a->pair, 30000)) a->paired_window = false;
     check_session(a);
     if(a->sharing == Asking && (a->page != Remote || expired(a->asked, 30000)))
