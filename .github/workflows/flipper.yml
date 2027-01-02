@@ -21,7 +21,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Test wire frames, transfers and SDK package checks
-        run: flipper/test.sh
+        run: |
+          flipper/test.sh
+          flipper/test-music.sh
       - name: Verify the SDK and compiler, build and check both FAPs
         run: flipper/build.sh ${{ matrix.firmware }}
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

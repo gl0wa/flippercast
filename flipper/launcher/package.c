@@ -92,10 +92,29 @@ static bool list(const FcJson* d, const FcNode* arr, const char* a, const char* 
     return mask == ((a ? 1u : 0u) | (b ? 2u : 0u));
 }
 
-static bool view(const FcJson* d, const FcNode* n, const FcNode* permissions, FcPackage* pkg) {
+static bool workshop_activity(const char* activity) {
+    static const char* const activities[] = {
+        "resistor", "led",     "bits",  "uart",  "relay",   "cargo", "orbit", "duel",
+        "morse",    "antenna", "logic", "pixel", "display", "focus", "score", "lapse",
+    };
+    for(size_t i = 0; i < sizeof activities / sizeof activities[0]; i++)
+        if(!strcmp(activity, activities[i])) return true;
+    return false;
+}
+
+static bool view(const FcJson* d, const FcNode* n, const FcNode* m, FcPackage* pkg) {
     const char* a = NULL;
     const char* b = NULL;
-    if(IS(n, "type", "action")) {
+    const char* api = "^1.0.0";
+    const FcNode* modes = GET(m, "modes");
+    bool both = list(d, modes, "local", "hybrid");
+    if(IS(n, "type", "workshop")) {
+        // Workshop requires both modes in this order. Legacy mode lists are unordered.
+        if(!fields(d, n, 2) || !workshop_activity(STR(n, "activity")) || !both ||
+           strcmp(fc_str(modes + 1), "local"))
+            return false;
+        api = "^1.1.0";
+    } else if(IS(n, "type", "action")) {
         const FcNode* roll = GET(n, "action");
         if(!fields(d, n, 3) || !label(STR(n, "label"), 32) || !fields(d, roll, 3) ||
            !IS(roll, "type", "roll") || !range(GET(roll, "count"), 1, 8) ||
@@ -118,7 +137,11 @@ static bool view(const FcJson* d, const FcNode* n, const FcNode* permissions, Fc
         a = "controller.input";
     else
         return false;
-    if(!list(d, permissions, a, b)) return false;
+    if(!IS(m, "runtime", api) || !IS(m, "sdk", api) || !list(d, GET(m, "permissions"), a, b))
+        return false;
+    pkg->local = both || list(d, modes, "local", NULL);
+    pkg->hybrid = both || list(d, modes, "hybrid", NULL);
+    if(!pkg->local && !pkg->hybrid) return false;
     snprintf(pkg->permissions, sizeof pkg->permissions, "%s%s%s", a ? a : "No permissions",
              b ? "\n" : "", b ? b : "");
     return true;
@@ -140,15 +163,8 @@ bool fc_package(const FcJson* d, FcPackage* pkg) {
        !fields(d, art, 2) || !label(glyph, 4) ||
        glyph[strspn(glyph, "ABCDEFGHIJKLMNOPQRSTUVWXYZ" DIGITS)] || *color != '#' ||
        strspn(color + 1, DIGITS "ABCDEFabcdef") != 6 || color[7] || !IS(m, "entry", "main") ||
-       !IS(m, "runtime", "^1.0.0") || !IS(m, "sdk", "^1.0.0") ||
-       !list(d, GET(m, "boards"), "any", NULL) ||
-       !view(d, GET(root, "main"), GET(m, "permissions"), pkg))
+       !list(d, GET(m, "boards"), "any", NULL) || !view(d, GET(root, "main"), m, pkg))
         return false;
-    const FcNode* modes = GET(m, "modes");
-    bool both = list(d, modes, "local", "hybrid");
-    pkg->local = both || list(d, modes, "local", NULL);
-    pkg->hybrid = both || list(d, modes, "hybrid", NULL);
-    if(!pkg->local && !pkg->hybrid) return false;
     strcpy(pkg->id, STR(m, "id"));
     strcpy(pkg->version, STR(m, "version"));
     strcpy(pkg->source, STR(m, "source"));
