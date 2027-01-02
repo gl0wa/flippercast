@@ -4,7 +4,7 @@ Keep one topic per branch, review the final diff and squash related fixes into a
 
 ## Before updating the kit
 
-1. Update the release tags in `bootstrap.py`, their digests in `downloads.sha256` and the public build commit in `verify_kit.py` (`CORE_BUILD`). The ESP and FAP archives must report that exact source revision and target. A squash merge may have a different commit ID. Compare the firmware source trees before tagging.
+1. Update the release tags in `bootstrap.py`, their digests in `downloads.sha256` and the public build commits in `verify_kit.py` (`CORE_BUILD` for ESP, `FAP_BUILD` for Flipper). Each archive must report the pinned source revision and target for its build. A squash merge may have a different commit ID. Compare the firmware source trees before tagging.
 2. Confirm the repository, commit, public CI job and target profile. Verify the app and board bytes against trusted build output before updating the release pins. Device logs and backups stay outside checkout folders.
 3. Run the tests below. The development kit workflow repeats them when inputs change. Its only GitHub permission is read access to repository contents. Review workflow changes before merging.
 4. Exercise the relevant user flow across repositories. Include success, permission denial, interruption, recovery and an incompatible version. Treat an emulator, browser, test harness and physical TV as distinct evidence.

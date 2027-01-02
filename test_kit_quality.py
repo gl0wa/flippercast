@@ -27,7 +27,7 @@ class QualityTests(unittest.TestCase):
             (ConnectionResetError('interrupted'), ConnectionResetError, 'interrupted'),
             (BytesIO(bytes(1025)), ValueError, 'Oversized download'),
         ]:
-            with self.subTest(message=message), patch('sys.argv', ['bootstrap.py', '--output', str(self.directory / 'kit')]), \
+            with self.subTest(message=message), patch('sys.argv', ['bootstrap.py', '--with-android', '--output', str(self.directory / 'kit')]), \
                  patch.object(bootstrap, 'read_lock', return_value=hashes), \
                  patch.object(bootstrap, 'MAX_DOWNLOAD', 1024), \
                  patch.object(bootstrap, 'urlopen', side_effect=[BytesIO(n.encode()) for n in names[:2]] + [failure]) as get:
@@ -41,7 +41,7 @@ class QualityTests(unittest.TestCase):
         for board in verify_kit.flash.TARGETS:
             for fw in verify_kit.APIS:
                 target = self.directory / f'{board}-{fw}'
-                expected = [f'esp-{board}.zip', f'flipper-f7-{fw}.zip', verify_kit.APK]
+                expected = [f'esp-{board}.zip', f'flipper-f7-{fw}.zip']
                 with self.subTest(board=board, fw=fw), patch.object(bootstrap, 'fetch') as get, \
                      patch('sys.argv', ['bootstrap.py', '--board', board, '--firmware', fw, '--output', str(target)]):
                     bootstrap.main()
@@ -70,9 +70,9 @@ class QualityTests(unittest.TestCase):
 
     def test_provenance_requires_exact_revision_and_hardware(self):
         for expected in [f"gl0wa/flippercast {verify_kit.CORE_BUILD} flipper-s2",
-                         f"FlipperCast {verify_kit.CORE_BUILD} for Flipper Zero f7 stock API 88.2"]:
+                         f"FlipperCast {verify_kit.FAP_BUILD} for Flipper Zero f7 stock API 88.2"]:
             verify_kit.check_provenance((expected + "\nother details").encode(), expected)
-            for bad in ["", expected + "extra", expected.replace(verify_kit.CORE_BUILD, "0" * 40),
+            for bad in ["", expected + "extra", expected.replace(expected.split()[1], "0" * 40),
                         expected.replace("flipper-s2", "atoms3").replace("stock", "mntm-011")]:
                 with self.subTest(line=bad), self.assertRaisesRegex(ValueError, "provenance"):
                     verify_kit.check_provenance(bad.encode(), expected)

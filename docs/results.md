@@ -1,6 +1,6 @@
 # FlipperCast acceptance record
 
-A pass covers the named path only. The physical board, emulator and desktop receiver were separate tests. No complete physical TV path has passed yet.
+A pass covers the named path only. The physical board, emulator and desktop receiver were separate tests. Hybrid Cast now has a physical Chromecast Ultra result. The offline TV app is a separate experiment.
 
 | Target | Build and deployment | Observed result |
 | --- | --- | --- |
@@ -9,11 +9,27 @@ A pass covers the named path only. The physical board, emulator and desktop rece
 | Momentum mntm-011, API 86.0, Light 1.20.0 | Already installed. Both public FAPs copied and read back | Launcher, remote, Wi-Fi, receive-only 433.92 MHz RSSI, package install and Show on TV exercised. CLI injected button events on the actual device |
 | Stock 1.5.1, API 88.2 | Both FAPs built | No boot test. [Full radio experiment](ble.md) built separately, no verified native HID host |
 | Other Momentum and Unleashed | Source review only | Best effort. No cross-API binary compatibility assumed |
-| Streamer with development registration | Discovered, TLS reached | Launch returned NOT_FOUND. Custom messages, actual keys, resume, scan during play and hybrid SD playback remain open |
+| Chromecast Ultra with development registration | Physical S2, Flipper and HDMI capture | All 21 app views opened. Pin restoration, title search, silent playback controls, Wi-Fi sample and receive-only Sub-GHz reading observed |
+| Google TV Streamer with development registration | Earlier NOT_FOUND superseded | Launch and navigation worked after updating the receiver startup code and certificate pin. The full Ultra suite was not repeated here |
 | Streamer and Shield, default media receiver | Separate LAN media control test | Generated 32 kbit/s MP3, Range GET, pause and seek to 68 s caused a request at byte 262144. Playback advanced beyond 69 s. Different sender, server and receiver from FlipperCast |
 | Android TV API 34 emulator | CI APK installed and local catalogue booted | Earlier build also exercised D-pad Select, Dice, pairing confirmation, state, remote OK and revoke returning 401. Physical Streamer and Shield APK untested |
 | Phone | Chrome 448 × 998, real companion with Java receiver on desktop | Import, authoring, consent and SD readback passed. No physical Pixel or camera test |
 | Controllers | Built-in buttons tested. Browser and JVM simulations | External BLE, gamepad bonding, actual P2, TV remote events and reconnect unverified |
+
+## Chromecast kit 6
+
+The [dev.6 downloads](https://github.com/gl0wa/flippercast/releases/tag/v0.1.0-dev.6) use the
+[ESP images](https://github.com/gl0wa/flippercast/actions/runs/53222381595) from 836c390,
+unchanged since dev.5, and [Flipper apps](https://github.com/gl0wa/flippercast/actions/runs/53225579016)
+from 61b5194. The matched S2 and Momentum launcher were installed from public artifacts and verified.
+The [receiver deployment](https://github.com/gl0wa/flippercast-receiver/actions/runs/53225730270)
+passed the 78 web tests. The hosted frame, channel and TV scripts matched the published source when checked.
+
+* The physical tests used Flipper CLI button events, the UART link, a provisioned S2 and HDMI capture of a Chromecast Ultra. They do not establish native TV D-pad support. No TV package was installed. The S2 has no Bluetooth.
+* Across the dev.5 and dev.6 tests, all 21 bundled cards opened from Discover, including Dice and 16 Workshop apps. Opening a view does not test every action. A pinned card returned on a new Cast session and after replacing the launcher. Up to 64 bundled digests can be pinned on the Flipper. A changed package digest needs a new pin. Imported apps relying on receiver storage can disappear on eviction or when storage is unavailable.
+* After explicit session consent, the player indexed three generated MP3s in a subdirectory and filtered by a letter. A one-minute silent 24 kbit/s stream advanced. On dev.6 the player paused at 20 seconds, resumed and advanced to 35 seconds after a ten-second seek. This does not verify audible output, sustained high bitrate, Unicode search or SD removal during playback.
+* Wi-Fi sampling returned aggregate data during Cast. An earlier Sub-GHz approval stopped responding and required a normal Flipper reboot. The cause was not isolated. The new approval screen polls UART while it waits. After a delayed confirmation, the Ultra displayed a fresh 433.92 MHz RSSI value and remote navigation continued. This was receive-only.
+* Hybrid requires WAN for the receiver startup and a development registration on the selected TV. The bridge pins one TV certificate at a time. Recheck the intended device and renew the pin after certificate rotation. Do not disable TLS verification.
 
 ## Development kit 3
 
