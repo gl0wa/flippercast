@@ -454,7 +454,37 @@ static void library(App* a) {
     end_session(a);
 }
 
+static void remote_recovery(void) {
+    App a = {.page = Discover, .count = 2, .choice = 1};
+    connected(&a, 11);
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(a.page == Guide && !a.waiting && !*output);
+    press(&a, InputKeyOk, InputTypeShort);
+    assert(a.page == Remote);
+    receive(&a, "{\"v\":1,\"type\":\"state\",\"screen\":\"discover\",\"focus\":49}");
+    assert(!strcmp(a.last, "Browse TV apps"));
+    now += 10000;
+    receive(&a, "{\"v\":1,\"type\":\"pad\",\"player\":2}");
+    tick(&a);
+    assert(!a.wifi && a.page == Guide && connection(&a) == CheckBoard);
+    const char* errors[] = {"disconnected", "not_connected", "offline"};
+    for(unsigned i = 0; i < COUNT_OF(errors); i++) {
+        connected(&a, i + 12);
+        press(&a, InputKeyOk, InputTypeShort);
+        assert(a.page == Remote);
+        char frame[128];
+        snprintf(frame, sizeof frame, "{\"v\":1,\"type\":\"error\",\"code\":\"%s\"}", errors[i]);
+        receive(&a, frame);
+        assert(a.page == Guide && !a.playing && strstr(output, "status"));
+        press(&a, InputKeyOk, InputTypeShort);
+        assert(a.page == Discover && strstr(output, "discover"));
+        press(&a, InputKeyBack, InputTypeShort);
+        a.page = Guide;
+    }
+}
+
 int main(void) {
+    remote_recovery();
     char frame[FC_FRAME];
     memset(frame, 'x', sizeof frame);
     frame[501] = 0;
