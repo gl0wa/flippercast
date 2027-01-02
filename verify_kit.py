@@ -12,8 +12,8 @@ import bootstrap
 from installer import flash
 
 ROOT = Path(__file__).resolve().parent
-FAP_BUILD = "61b51941a3d19479cc5bbc7e3502eedc8b813791"
-CORE_BUILD = "836c390b97d690663aaead28116ee73fcbcda8ab"
+FAP_BUILD = "8326b15815f4070936f14d1cd22f78644433618f"
+CORE_BUILD = "8326b15815f4070936f14d1cd22f78644433618f"
 APIS = {"stock": (88, 2), "mntm-011": (86, 0)}
 BUNDLES = {f"esp-{p}.zip" for p in flash.TARGETS} | {f"flipper-f7-{f}.zip" for f in APIS}
 FAPS = {"flippercast.fap": "FlipperCast", "show_on_tv.fap": "Show on TV"}
@@ -68,12 +68,28 @@ def check_provenance(data, expected):
     require(first_line == expected, "Source revision or target provenance mismatch")
 
 
+def expected_members(name):
+    """Lock each release archive to the files produced by its public build."""
+    common = {"LICENSE", "README.md", "SHA256SUMS"}
+    if name.startswith("flipper-f7-"):
+        return common | set(FAPS) | {"SHA256-NOTICE.md", "provenance.txt"}
+    expected = common | {
+        "build.txt", "PROTOCOL.md", "manifest.json", "bootloader.bin", "partitions.bin",
+        "boot_app0.bin", "firmware.bin", "LICENSE-AtomCast", "esp32-cast-LICENSE",
+        "ArduinoJson-LICENSE.txt",
+    }
+    if name != "esp-flipper-s2.zip":
+        expected.update({"NimBLE-Arduino-LICENSE", "NimBLE-Arduino-NOTICE",
+                         "XboxControllerNotificationParser-LICENSE"})
+    return expected
+
+
 def check_bundle(path):
     name = path.name
     require(name in BUNDLES, f"Unsupported kit bundle: {name}")
     with ZipFile(path) as archive:
         members = check_members(archive)
-        require({"LICENSE", "SHA256SUMS"} <= members, "Missing license or checksums")
+        require(members == expected_members(name), "Unexpected or missing kit files")
         sums = {}
         for line in archive.read("SHA256SUMS").decode("ascii").splitlines():
             match = re.fullmatch(r"([0-9a-f]{64})  ([a-zA-Z0-9._-]+)", line)
@@ -85,8 +101,6 @@ def check_bundle(path):
             require({"bootloader.bin", "partitions.bin", "boot_app0.bin", "firmware.bin", "manifest.json"} <= sums.keys(),
                     "Incomplete image checksums")
             profile = name[4:-4]
-            require({"LICENSE-AtomCast", "esp32-cast-LICENSE", "ArduinoJson-LICENSE.txt"} <= members,
-                    "Missing ESP notices")
             check_provenance(archive.read("build.txt"), f"gl0wa/flippercast {CORE_BUILD} {profile}")
             with tempfile.TemporaryDirectory() as tmp:
                 for file in ("bootloader.bin", "partitions.bin", "boot_app0.bin", "firmware.bin"):

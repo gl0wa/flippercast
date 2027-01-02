@@ -83,6 +83,18 @@ class QualityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ARM FAP'):
             verify_kit.check_fap(bytes(100), 'FlipperCast', (88, 2))
 
+    def test_archives_cannot_add_a_tv_installer_or_omit_notices(self):
+        for name in ("esp-flipper-s2.zip", "esp-xiao-c3.zip", "flipper-f7-stock.zip"):
+            expected = verify_kit.expected_members(name)
+            for members in (expected | {"tv.apk"}, expected - {"LICENSE"}):
+                with self.subTest(name=name, files=members):
+                    path = self.directory / name
+                    with ZipFile(path, "w") as archive:
+                        for member in members:
+                            archive.writestr(member, b"")
+                    with self.assertRaisesRegex(ValueError, "Unexpected or missing kit files"):
+                        verify_kit.check_bundle(path)
+
     def test_auditor_rejects_apk_before_opening(self):
         with self.assertRaisesRegex(ValueError, 'Unsupported kit bundle'):
             verify_kit.check_bundle(self.directory / 'flippercast-tv-debug.apk')
