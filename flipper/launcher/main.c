@@ -369,7 +369,7 @@ static void redraw(App* a) {
         if(a->check_pin)
             ROW(3, "Recheck TV TLS pin");
         else
-            ROW(3, "%lu KB free / OK poll", (unsigned long)memmgr_get_free_heap() / 1024);
+            ROW(3, "%u KB free / OK poll", (unsigned)(memmgr_get_free_heap() / 1024));
         break;
     case Inbox:
         title = "From phone";
