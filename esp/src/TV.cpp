@@ -47,7 +47,9 @@ void beginTV() {
   preferred = prefs.getString("id", "").c_str();
   cast.setApplication(settings.appId);
   if (settings.unverified) cast.allowUnverifiedPeer();
-  else cast.setFingerprint(settings.sha256);
+  else cast.setDeviceVerifier([](const uint8_t *leaf, const uint8_t *key) {
+    return verifyTV(current.c_str(), leaf, key);
+  });
   cast.onMessage(channel, feedback);
 }
 

@@ -2,7 +2,7 @@
 
 Use a Flipper Zero and a Wi-Fi board as a Chromecast remote. Open 21 bundled apps, search the Flipper microSD for MP3s and pin favourites. Google Cast is the only TV path. Use built-in Cast or an HDMI Chromecast. Nothing needs installing on the TV.
 
-**Development preview.** Tested with an official ESP32-S2 Wi-Fi Developer Board, Momentum 011 and a registered Chromecast Ultra. Cast needs internet access to start, an authorized Chromecast, a registered receiver ID and a matching TV certificate pin. Registration is in development. Downloading these builds alone does not grant access. See [registration](https://github.com/gl0wa/flippercast-receiver#hybrid-registration-for-development) and [board setup](esp/).
+**Development preview.** Tested with an official ESP32-S2 Wi-Fi Developer Board, Momentum 011 and a registered Chromecast Ultra. Cast needs internet access to start, an authorized Chromecast, a registered receiver ID and an enrolled TV. Registration is in development. Downloading these builds alone does not grant access. See [registration](https://github.com/gl0wa/flippercast-receiver#hybrid-registration-for-development) and [board setup](esp/).
 
 ## Try it on a provisioned Chromecast
 
@@ -40,7 +40,7 @@ This downloads the official S2 image and stock 1.5.1 FAPs to a new flippercast-k
 ## If the connection fails
 
 * Check that the TV is awake and that Cast and the Wi-Fi board can see each other on the LAN.
-* Cast receivers rotate their certificates. After a certificate warning, check the TV identity and renew its fingerprint in the [board setup](esp/#usb-setup). A new certificate does not require reinstalling firmware. A generic network error alone does not establish that the certificate changed.
+* The bridge remembers up to two enrolled TVs. Their short-lived certificates can renew automatically. If **TV not verified** appears, check the selected TV and retry. For a new device or a changed identity, follow [USB setup](esp/#usb-setup). Existing dev.7 boards need one connection while their old pin is still current to migrate without USB setup.
 * If another app is active, confirm replacement on your Flipper within five seconds only if you intend to interrupt it. If the prompt expires, select the TV again.
 
 ## Make your own app

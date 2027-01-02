@@ -29,3 +29,15 @@ class Provision(TestCase):
         with patch.object(provision, "prompt", side_effect=["1234abcd", "", "demo", ""]):
             with self.assertRaises(ValueError):
                 provision.settings("hybrid")
+
+    def test_two_tvs(self):
+        pin = "A1" * 32
+        other = "B2" * 32
+        with patch.object(provision, "prompt", side_effect=["1234abcd", pin, other, "demo", ""]):
+            line = provision.settings("hybrid", two_tvs=True)
+            self.assertLessEqual(len(line), 512)
+            self.assertEqual(json.loads(line)["secondSha256"], other)
+        for inputs in [[pin, pin.lower()], [pin, ""], ["UNVERIFIED"]]:
+            with patch.object(provision, "prompt", side_effect=["1234abcd", *inputs]):
+                with self.assertRaises(ValueError):
+                    provision.settings("hybrid", two_tvs=True)
