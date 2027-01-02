@@ -1,6 +1,6 @@
 # BLE controller hosting on Flipper Zero
 
-**Use Flipper buttons on every board.** For external pads, target Android TV input in offline mode or a BLE-capable ESP bridge in hybrid mode. The official ESP32-S2 Wi-Fi Developer Board has no Bluetooth. Its attached Flipper cannot host a BLE gamepad on any of the unmodified firmware builds below. Bluetooth Classic HID requires a different host.
+**Use Flipper buttons on every board.** For external pads, use a BLE-capable ESP bridge with supported controllers. The official ESP32-S2 Wi-Fi Developer Board has no Bluetooth. Its attached Flipper cannot host a BLE gamepad on any of the unmodified firmware builds below. Bluetooth Classic HID requires a different host.
 
 ## Compatibility decision
 
