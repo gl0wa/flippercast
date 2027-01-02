@@ -39,6 +39,14 @@ inline bool hex(const char *s, size_t n) {
   return s && strlen(s) == n && strspn(s, "abcdefABCDEF0123456789") == n;
 }
 
+// These are the pinned esp32-cast sender's exact certificate failures.
+// A generic TLS failure alone is no reason to replace a trusted pin.
+inline const char *castOpenError(const char *status) {
+  if (!strcmp(status, "Pin failed") || !strcmp(status, "No cert") || !strcmp(status, "Pin required"))
+    return "certificate";
+  return "connect";
+}
+
 inline bool key(const char *name) {
   for (auto k : {"up", "down", "left", "right", "ok", "back", "play", "pause", "playpause", "next", "previous"})
     if (!strcmp(name, k)) return true;
@@ -80,31 +88,16 @@ inline bool parse(JsonDocument &doc, char *line) {
 }
 
 struct Settings {
-  char ssid[33], password[64], appId[9], sha256[65], host[16];
+  // Preserve the v1 NVS layout. Ignore the old host and use a retained
+  // Cast profile in memory only if pinned. Never migrate a local opt-out.
+  char ssid[33], password[64], appId[9], sha256[65], legacyHost[16];
   uint8_t unverified;
-  bool local() const { return host[0]; }
-
-  bool automatic() const { return strcmp(host, "auto") == 0; }
-
-  bool switchTo(const char *mode) {
-    if (!local() && !strcmp(mode, "local")) strcpy(host, "auto");
-    else if (automatic() && *appId && !strcmp(mode, "hybrid")) host[0] = 0;
-    else return false;
-    return valid();
-  }
 
   bool valid() const {
-    if (ssid[32] || !ssid[0] || password[63] || appId[8] || sha256[64] || host[15] ||
-        (*password && strlen(password) < 8)) return false;
-    if (automatic()) return true;
-    if (local()) {
-      unsigned a, b, c, d;
-      char extra;
-      return sscanf(host, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) == 4 &&
-             (a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31)) &&
-             b <= 255 && c <= 255 && d <= 255 && strspn(host, "0123456789.") == strlen(host);
-    }
-    return hex(appId, 8) && (unverified == 1 ? !*sha256 : hex(sha256, 64));
+    if (ssid[32] || !ssid[0] || password[63] || appId[8] || sha256[64] || legacyHost[15] ||
+        (*password && strlen(password) < 8) || !hex(appId, 8)) return false;
+    if (unverified == 1) return !*legacyHost && !*sha256;
+    return unverified == 0 && hex(sha256, 64);
   }
 
   template <size_t N>
@@ -117,15 +110,16 @@ struct Settings {
   bool read(JsonObjectConst doc) {
     *this = {};
     if (!copy(ssid, doc["ssid"]) || !copy(password, doc["password"])) return false;
-    if (doc["mode"] == "local")
-      return copy(host, doc["host"]) && local() && valid();
-    if (doc.containsKey("mode") && doc["mode"] != "hybrid") return false;
+    if (doc.containsKey("host") || (doc.containsKey("mode") && doc["mode"] != "hybrid")) return false;
+    if (doc.containsKey("unverified") && !doc["unverified"].is<bool>()) return false;
     if (!copy(appId, doc["appId"])) return false;
-    unverified = doc["unverified"].is<bool>() && doc["unverified"].as<bool>();
+    unverified = doc["unverified"].as<bool>();
     if (doc.containsKey("sha256") && !copy(sha256, doc["sha256"])) return false;
     return valid();
   }
 };
+
+static_assert(sizeof(Settings) == 188, "Keep the v1 NVS settings layout");
 
 struct Survey {
   unsigned counts[14]{};

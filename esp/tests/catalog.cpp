@@ -9,21 +9,20 @@
 #include "../src/main.cpp"
 
 // The real serial handlers, Cast framing, transfer and HTTP server. No board,
-// radio, serial port, receiver, local Android endpoint or network is involved.
+// radio, serial port, receiver or network is involved.
 Radio WiFi;
 Platform ESP;
 HardwareSerial Serial, Serial1;
 uint32_t now;
 using std::string;
-static bool active;
+static bool active, started;
 static String app = "private-session", transport = "private-transport";
 static string sent;
 
 namespace fc {
-void beginTV() {}
+void beginTV() { started = true; }
 void pollTV() {}
 bool playing() { return active; }
-bool postSd(const char *, char *) { assert(false); return false; }
 const char *tvState() { return active ? "connected" : "idle"; }
 void commandTV(JsonObjectConst) { assert(false); }
 IPAddress target() { return {2}; }
@@ -32,7 +31,7 @@ uint32_t connectedSession() {
   return token.observe(playing(), app, transport);
 }
 bool send(const char *line) {
-  assert(active && !settings.local());
+  assert(active && configured);
   uint8_t bytes[1024];
   size_t n = wirecast::frame(bytes, sizeof bytes, transport.c_str(), channel, line);
   wirecast::Message msg;
@@ -82,7 +81,58 @@ static string many(const string &item, int count) {
   return out + "]";
 }
 
+static void bootProfiles() {
+  // Construct the old on-flash layout independently of the current struct.
+  struct Legacy {
+    char ssid[33], password[64], appId[9], sha256[65], host[16];
+    uint8_t unverified;
+  } old{"demo", "example!", "", "", "auto", 0};
+  auto boot = [&](bool configured) {
+    reset();
+    started = false;
+    fc::store.blob.assign(reinterpret_cast<const char *>(&old), sizeof old);
+    fc::begin();
+    assert(started == configured && fc::configured == configured && !fc::store.writes);
+    StaticJsonDocument<1536> doc;
+    assert(!deserializeJson(doc, Serial.log) && doc["configured"] == configured);
+    assert(doc["mode"] == (configured ? "hybrid" : "setup"));
+    assert(Serial.log.find("example!") == string::npos);
+  };
+  boot(false); // Local only.
+  strcpy(old.appId, "1234abcd");
+  boot(false); // Missing pin.
+  old.unverified = 1;
+  boot(false); // Never reactivate an unverified profile from local mode.
+  old.host[0] = 0;
+  boot(true); // Previously opted-in Cast development profile.
+  old.unverified = 0;
+  strcpy(old.sha256, string(64, 'b').c_str());
+  boot(true); // Previously pinned Cast profile.
+  strcpy(old.host, "auto");
+  old.unverified = 2;
+  boot(false);
+  old.unverified = 0;
+  old.sha256[0] = 'z';
+  boot(false);
+  old.sha256[0] = 'b';
+  boot(true);
+  assert(!fc::settings.unverified && !strcmp(fc::settings.sha256, old.sha256));
+  assert(!strcmp(fc::settings.appId, old.appId) && !strcmp(fc::settings.ssid, old.ssid));
+  for (bool usb : {false, true}) {
+    for (auto line : {R"({"v":1,"type":"local","code":"123456"})",
+                      R"({"v":1,"type":"mode","mode":"local","confirm":true})",
+                      R"({"v":1,"type":"sd_get","offset":0})",
+                      R"({"v":1,"type":"sd_result","status":"installed"})"}) {
+      uart(line, usb);
+      assert(sent.empty() && Serial.log.find("\"code\":\"command\"") != string::npos);
+    }
+  }
+  uart(R"({"v":1,"type":"provision","ssid":"demo","password":"","mode":"local","host":"auto"})", true);
+  assert(Serial.log.find("\"code\":\"settings\"") != string::npos && !fc::store.writes);
+}
+
 int main() {
+  bootProfiles();
   const string list = R"({"v":1,"type":"request","action":"music","command":"list","seq":1,"page":0})";
   const string play = R"({"v":1,"type":"request","action":"music","command":"play","seq":65535,"id":65535})";
   const string close = R"({"v":1,"type":"request","action":"music","command":"close","seq":3})";
@@ -227,7 +277,7 @@ int main() {
   assert(!http.listening && !http.connected && http.output.size() == http.output.find("\r\n\r\n") + 4);
   assert(status(true) == 43);
   assert(!status(false) && status(true) != 43);
-  strcpy(fc::settings.host, "auto");
-  request(list, false);
-  reply(full, false);
+  request(R"({"v":1,"type":"sd_offer","size":2,"sha256":)" + digest + "}", false);
+  fc::capabilities();
+  assert(sent.find("\"mode\":\"hybrid\"") != string::npos);
 }

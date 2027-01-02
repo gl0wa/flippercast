@@ -1,7 +1,20 @@
 #pragma once
+#include <cstring>
+#include <string>
+
 struct Preferences {
-  bool begin(const char *) { return false; }
-  size_t getBytesLength(const char *) { return 0; }
-  size_t getBytes(const char *, void *, size_t) { return 0; }
-  size_t putBytes(const char *, const void *, size_t) { return 0; }
+  std::string blob;
+  unsigned writes = 0;
+  bool begin(const char *name) { return !strcmp(name, "flippercast"); }
+  size_t getBytesLength(const char *key) { return !strcmp(key, "setup") ? blob.size() : 0; }
+  size_t getBytes(const char *key, void *out, size_t size) {
+    if (getBytesLength(key) != size) return 0;
+    memcpy(out, blob.data(), size);
+    return size;
+  }
+  size_t putBytes(const char *, const void *data, size_t size) {
+    ++writes;
+    blob.assign(static_cast<const char *>(data), size);
+    return size;
+  }
 };
